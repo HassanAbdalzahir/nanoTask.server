@@ -1,0 +1,180 @@
+import { Request, Response, NextFunction } from "express";
+import { z, ZodError } from "zod";
+import logger from "../utils/logger";
+
+// Validation middleware factory
+export const validate = (schema: z.ZodSchema) => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    try {
+      schema.parse({
+        body: req.body,
+        query: req.query,
+        params: req.params,
+      });
+      next();
+    } catch (error) {
+      if (error instanceof ZodError) {
+        const errors = error.errors.map((err) => ({
+          path: err.path.join("."),
+          message: err.message,
+        }));
+
+        logger.warn("Validation error:", { errors, path: req.path });
+
+        res.status(400).json({
+          success: false,
+          message: "Validation error",
+          errors,
+        });
+        return;
+      }
+
+      next(error);
+    }
+  };
+};
+
+// Common validation schemas
+export const schemas = {
+  // Auth schemas
+  register: z.object({
+    body: z.object({
+      name: z.string().min(2).max(100).trim(),
+      email: z.string().email().toLowerCase().trim(),
+      password: z
+        .string()
+        .min(8)
+        .regex(
+          /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/,
+          "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
+        ),
+      role: z.enum(["CEO", "Manager", "Employee"]),
+      managerId: z.preprocess(
+        (val) => {
+          // Convert empty strings, null, or undefined to undefined
+          if (val === "" || val === null || val === undefined) {
+            return undefined;
+          }
+          // If it's a string, ensure it's trimmed
+          if (typeof val === "string") {
+            const trimmed = val.trim();
+            // If it's empty after trimming, return undefined
+            if (trimmed === "") {
+              return undefined;
+            }
+            // Return the trimmed value for UUID validation
+            return trimmed;
+          }
+          return val;
+        },
+        z.union([
+          z.string().uuid(),
+          z.undefined(),
+        ]).optional()
+      ),
+      workspaceName: z.string().min(1).max(100).trim().optional(),
+      workspaceDescription: z.string().max(500).trim().optional(),
+    }),
+  }),
+
+  login: z.object({
+    body: z.object({
+      email: z.string().email().toLowerCase().trim(),
+      password: z.string().min(1),
+    }),
+  }),
+
+  // Task schemas
+  createTask: z.object({
+    body: z.object({
+      title: z.string().min(1).max(200).trim(),
+      description: z.string().min(1).max(2000).trim(),
+      assignedTo: z.string().uuid(),
+      deadline: z.string().datetime().optional(),
+      priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+      labels: z.array(z.string().uuid()).optional(),
+    }),
+  }),
+
+  updateTask: z.object({
+    body: z.object({
+      title: z.string().min(1).max(200).trim().optional(),
+      description: z.string().min(1).max(2000).trim().optional(),
+      status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+      priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+      assignedTo: z.string().uuid().optional(),
+      deadline: z.string().datetime().optional(),
+      labels: z.array(z.string().uuid()).optional(),
+    }),
+    params: z.object({
+      taskId: z.string().uuid(),
+    }),
+  }),
+
+  addComment: z.object({
+    body: z.object({
+      message: z.string().min(1).max(1000).trim(),
+    }),
+    params: z.object({
+      taskId: z.string().uuid(),
+    }),
+  }),
+
+  // User schemas
+  createUser: z.object({
+    body: z.object({
+      name: z.string().min(2).max(100).trim(),
+      email: z.string().email().toLowerCase().trim(),
+      password: z
+        .string()
+        .min(8)
+        .regex(
+          /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/,
+          "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
+        ),
+      role: z.enum(["CEO", "Manager", "Employee"]),
+      managerId: z.preprocess(
+        (val) => {
+          // Convert empty strings, null, or undefined to undefined
+          if (val === "" || val === null || val === undefined) {
+            return undefined;
+          }
+          // If it's a string, ensure it's trimmed
+          if (typeof val === "string") {
+            const trimmed = val.trim();
+            // If it's empty after trimming, return undefined
+            if (trimmed === "") {
+              return undefined;
+            }
+            // Return the trimmed value for UUID validation
+            return trimmed;
+          }
+          return val;
+        },
+        z.union([
+          z.string().uuid(),
+          z.undefined(),
+        ]).optional()
+      ),
+    }),
+  }),
+
+  // Search/Filter schemas
+  searchTasks: z.object({
+    query: z.object({
+      search: z.string().max(200).optional(),
+      status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+      priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+      assignedTo: z.string().uuid().optional(),
+      createdBy: z.string().uuid().optional(),
+      labelId: z.string().uuid().optional(),
+      sortBy: z.enum(["createdAt", "updatedAt", "deadline", "priority", "status"]).optional(),
+      sortOrder: z.enum(["asc", "desc"]).optional(),
+      page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive()).optional(),
+      limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().max(100)).optional(),
+    }),
+  }),
+};
+
+export default validate;
+

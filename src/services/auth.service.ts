@@ -1,0 +1,547 @@
+import jwt, { SignOptions } from "jsonwebtoken";
+import type { StringValue } from "ms";
+import bcrypt from "bcrypt";
+import { Prisma, UserRole } from "@prisma/client";
+import prisma from "../lib/prisma";
+import { env } from "../config/env";
+import { createError } from "../middleware/errorHandler";
+import logger from "../utils/logger";
+import crypto from "crypto";
+
+export interface RegisterData {
+  name: string;
+  email: string;
+  password: string;
+  role: "CEO" | "Manager" | "Employee";
+  managerId?: string;
+  workspaceName?: string; // For CEO registration
+  workspaceDescription?: string; // For CEO registration
+}
+
+export interface LoginData {
+  email: string;
+  password: string;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+export interface AuthResponse {
+  user: any;
+  accessToken: string;
+  refreshToken: string;
+  workspace?: any;
+}
+
+export interface TokenPayload {
+  userId: string;
+  email: string;
+  role: string;
+  workspaceId: string;
+}
+
+export class AuthService {
+  // Hash password
+  private async hashPassword(password: string): Promise<string> {
+    const salt = await bcrypt.genSalt(12);
+    return bcrypt.hash(password, salt);
+  }
+
+  // Compare password
+  private async comparePassword(
+    candidatePassword: string,
+    hashedPassword: string
+  ): Promise<boolean> {
+    return bcrypt.compare(candidatePassword, hashedPassword);
+  }
+
+  // Generate access token
+  generateAccessToken(user: any): string {
+    const payload: TokenPayload = {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      workspaceId: user.workspaceId,
+    };
+
+    const options: SignOptions = {
+      expiresIn: env.JWT_EXPIRES_IN as StringValue,
+    };
+
+    return jwt.sign(payload, env.JWT_SECRET, options);
+  }
+
+  // Generate refresh token
+  async generateRefreshToken(userId: string): Promise<string> {
+    // Generate a random token
+    const token = crypto.randomBytes(32).toString("hex");
+
+    // Store in database
+    await prisma.refreshToken.create({
+      data: {
+        userId,
+        token,
+        expiresAt: new Date(
+          Date.now() + this.parseExpiresIn(env.JWT_REFRESH_EXPIRES_IN)
+        ),
+      },
+    });
+
+    return token;
+  }
+
+  // Parse expires in string to milliseconds
+  private parseExpiresIn(expiresIn: string): number {
+    const match = expiresIn.match(/^(\d+)([smhd])$/);
+    if (!match) return 7 * 24 * 60 * 60 * 1000; // Default 7 days
+
+    const value = parseInt(match[1], 10);
+    const unit = match[2];
+
+    switch (unit) {
+      case "s":
+        return value * 1000;
+      case "m":
+        return value * 60 * 1000;
+      case "h":
+        return value * 60 * 60 * 1000;
+      case "d":
+        return value * 24 * 60 * 60 * 1000;
+      default:
+        return 7 * 24 * 60 * 60 * 1000;
+    }
+  }
+
+  // Check if account is locked
+  private isAccountLocked(user: any): boolean {
+    if (!user.lockedUntil) return false;
+    return new Date() < user.lockedUntil;
+  }
+
+  // Increment failed login attempts
+  private async incrementFailedAttempts(userId: string): Promise<void> {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return;
+
+    const failedAttempts = user.failedLoginAttempts + 1;
+    const shouldLock =
+      failedAttempts >= env.MAX_LOGIN_ATTEMPTS;
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        failedLoginAttempts: failedAttempts,
+        lockedUntil: shouldLock
+          ? new Date(
+              Date.now() + env.LOCKOUT_DURATION_MINUTES * 60 * 1000
+            )
+          : null,
+      },
+    });
+
+    if (shouldLock) {
+      logger.warn(`Account locked for user: ${userId} after ${failedAttempts} failed attempts`);
+    }
+  }
+
+  // Reset failed login attempts
+  private async resetFailedAttempts(userId: string): Promise<void> {
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
+    });
+  }
+
+  async register(data: RegisterData): Promise<AuthResponse> {
+    try {
+      // Hash password
+      const hashedPassword = await this.hashPassword(data.password);
+
+      // Handle CEO registration - create workspace
+      if (data.role === "CEO") {
+        if (data.managerId) {
+          throw createError("CEO cannot have a manager", 400);
+        }
+
+        if (!data.workspaceName) {
+          throw createError(
+            "Workspace name is required for CEO registration",
+            400
+          );
+        }
+
+        // Check if email already exists globally
+        const existingUser = await prisma.user.findFirst({
+          where: { email: data.email },
+        });
+        if (existingUser) {
+          throw createError("User with this email already exists", 400);
+        }
+
+        // Create workspace and user in a transaction
+        const result = await prisma.$transaction(async (tx) => {
+          // Create workspace
+          const workspace = await tx.workspace.create({
+            data: {
+              name: data.workspaceName!,
+          description: data.workspaceDescription,
+            },
+        });
+
+        // Create CEO user
+          const user = await tx.user.create({
+            data: {
+          name: data.name,
+              email: data.email.toLowerCase().trim(),
+              password: hashedPassword,
+              role: "CEO" as UserRole,
+              workspaceId: workspace.id,
+              requiresPasswordChange: false,
+            },
+          });
+
+        // Update workspace with CEO as creator
+          await tx.workspace.update({
+            where: { id: workspace.id },
+            data: { createdById: user.id },
+          });
+
+          return { user, workspace };
+        });
+
+        const accessToken = this.generateAccessToken(result.user);
+        const refreshToken = await this.generateRefreshToken(result.user.id);
+
+        logger.info(
+          `New CEO registered: ${result.user.email} with workspace: ${result.workspace.name}`
+        );
+
+        return {
+          user: { ...result.user, password: undefined },
+          accessToken,
+          refreshToken,
+          workspace: result.workspace,
+        };
+      }
+
+      // Handle non-CEO registration
+      if (!data.managerId) {
+        throw createError("Manager ID is required for non-CEO roles", 400);
+      }
+
+      // Validate UUID format
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.managerId)) {
+        throw createError("Invalid manager ID format", 400);
+      }
+
+      const manager = await prisma.user.findUnique({
+        where: { id: data.managerId },
+      });
+
+      if (!manager) {
+        throw createError("Manager not found", 404);
+      }
+
+      // Check if email already exists in the same workspace
+      const existingUser = await prisma.user.findFirst({
+        where: {
+          email: data.email.toLowerCase().trim(),
+        workspaceId: manager.workspaceId,
+        },
+      });
+
+      if (existingUser) {
+        throw createError(
+          "User with this email already exists in this workspace",
+          400
+        );
+      }
+
+      // Ensure manager has appropriate role
+      if (data.role === "Manager" && manager.role !== "CEO") {
+        throw createError("Managers can only be assigned by CEO", 400);
+      }
+
+      if (data.role === "Employee" && manager.role === "EMPLOYEE") {
+        throw createError("Employees cannot assign other employees", 400);
+      }
+
+      // Create user in the same workspace as manager
+      const user = await prisma.user.create({
+        data: {
+        name: data.name,
+          email: data.email.toLowerCase().trim(),
+          password: hashedPassword,
+          role: data.role as UserRole,
+        managerId: data.managerId,
+        workspaceId: manager.workspaceId,
+          requiresPasswordChange: false,
+        },
+      });
+
+      const accessToken = this.generateAccessToken(user);
+      const refreshToken = await this.generateRefreshToken(user.id);
+
+      logger.info(
+        `New user registered: ${user.email} with role ${user.role} in workspace: ${manager.workspaceId}`
+      );
+
+      return {
+        user: { ...user, password: undefined },
+        accessToken,
+        refreshToken,
+      };
+    } catch (error) {
+      logger.error("Registration error:", error);
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === "P2002") {
+          throw createError("User with this email already exists", 400);
+        }
+      }
+      throw error;
+    }
+  }
+
+  async login(data: LoginData): Promise<AuthResponse> {
+    let user: any = null;
+    try {
+      // Find user by email
+      user = await prisma.user.findFirst({
+        where: { email: data.email.toLowerCase().trim() },
+      });
+
+      if (!user) {
+        // Don't reveal if user exists - log failed attempt
+        await this.logLoginAttempt({
+          userId: null,
+          email: data.email.toLowerCase().trim(),
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+          success: false,
+          failureReason: "Invalid email or password",
+        });
+        throw createError("Invalid email or password", 401);
+      }
+
+      // Check if account is locked
+      if (this.isAccountLocked(user)) {
+        const lockTime = user.lockedUntil!;
+        const minutesRemaining = Math.ceil(
+          (lockTime.getTime() - Date.now()) / (60 * 1000)
+        );
+        await this.logLoginAttempt({
+          userId: user.id,
+          email: user.email,
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+          success: false,
+          failureReason: `Account locked (${minutesRemaining} minutes remaining)`,
+        });
+        throw createError(
+          `Account is locked. Please try again in ${minutesRemaining} minutes.`,
+          423
+        );
+      }
+
+      // Check password
+      const isPasswordValid = await this.comparePassword(
+        data.password,
+        user.password
+      );
+
+      if (!isPasswordValid) {
+        await this.incrementFailedAttempts(user.id);
+        await this.logLoginAttempt({
+          userId: user.id,
+          email: user.email,
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+          success: false,
+          failureReason: "Invalid password",
+        });
+        throw createError("Invalid email or password", 401);
+      }
+
+      // Reset failed attempts on successful login
+      await this.resetFailedAttempts(user.id);
+
+      // Update lastSeen
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastSeen: new Date() },
+      });
+
+      // Log successful login
+      await this.logLoginAttempt({
+        userId: user.id,
+        email: user.email,
+        ipAddress: data.ipAddress,
+        userAgent: data.userAgent,
+        success: true,
+      });
+
+      // Generate tokens
+      const accessToken = this.generateAccessToken(user);
+      const refreshToken = await this.generateRefreshToken(user.id);
+
+      // Get workspace info for CEO
+      let workspace = null;
+      if (user.role === "CEO") {
+        workspace = await prisma.workspace.findUnique({
+          where: { id: user.workspaceId },
+        });
+      }
+
+      logger.info(
+        `User logged in: ${user.email} in workspace: ${user.workspaceId}`
+      );
+
+      return {
+        user: { ...user, password: undefined },
+        accessToken,
+        refreshToken,
+        workspace,
+      };
+    } catch (error) {
+      logger.error("Login error:", error);
+      throw error;
+    }
+  }
+
+  // Log login attempt
+  private async logLoginAttempt(data: {
+    userId: string | null;
+    email: string;
+    ipAddress?: string;
+    userAgent?: string;
+    success: boolean;
+    failureReason?: string;
+  }): Promise<void> {
+    try {
+      await prisma.loginLog.create({
+        data: {
+          userId: data.userId || null,
+          email: data.email,
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+          success: data.success,
+          failureReason: data.failureReason,
+        },
+      });
+    } catch (error) {
+      logger.error("Error logging login attempt:", error);
+      // Don't throw - logging failure shouldn't break login
+    }
+  }
+
+  async refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
+    try {
+      // Find refresh token
+      const tokenRecord = await prisma.refreshToken.findUnique({
+        where: { token: refreshToken },
+        include: { user: true },
+      });
+
+      if (!tokenRecord) {
+        throw createError("Invalid refresh token", 401);
+      }
+
+      // Check if token is expired
+      if (new Date() > tokenRecord.expiresAt) {
+        await prisma.refreshToken.delete({ where: { id: tokenRecord.id } });
+        throw createError("Refresh token expired", 401);
+      }
+
+      // Check if token is revoked
+      if (tokenRecord.revokedAt) {
+        throw createError("Refresh token has been revoked", 401);
+      }
+
+      // Check if user still exists
+      if (!tokenRecord.user) {
+        await prisma.refreshToken.delete({ where: { id: tokenRecord.id } });
+        throw createError("User not found", 401);
+      }
+
+      // Revoke old token
+      await prisma.refreshToken.update({
+        where: { id: tokenRecord.id },
+        data: { revokedAt: new Date() },
+      });
+
+      // Generate new tokens
+      const accessToken = this.generateAccessToken(tokenRecord.user);
+      const newRefreshToken = await this.generateRefreshToken(tokenRecord.user.id);
+
+      return { accessToken, refreshToken: newRefreshToken };
+    } catch (error) {
+      logger.error("Token refresh error:", error);
+      throw error;
+    }
+  }
+
+  async validateToken(token: string): Promise<any> {
+    try {
+      const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
+      const user = await prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          workspaceId: true,
+          managerId: true,
+          requiresPasswordChange: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      if (!user) {
+        throw createError("User not found", 401);
+      }
+
+      return user;
+    } catch (error) {
+      logger.error("Token validation error:", error);
+      if (error instanceof jwt.JsonWebTokenError) {
+      throw createError("Invalid token", 401);
+      }
+      if (error instanceof jwt.TokenExpiredError) {
+        throw createError("Token expired", 401);
+      }
+      throw createError("Authentication failed", 401);
+    }
+  }
+
+  async revokeRefreshToken(token: string): Promise<void> {
+    try {
+      await prisma.refreshToken.updateMany({
+        where: { token },
+        data: { revokedAt: new Date() },
+      });
+    } catch (error) {
+      logger.error("Error revoking refresh token:", error);
+    }
+  }
+
+  async revokeAllUserTokens(userId: string): Promise<void> {
+    try {
+      await prisma.refreshToken.updateMany({
+        where: {
+          userId,
+          revokedAt: null,
+        },
+        data: { revokedAt: new Date() },
+      });
+    } catch (error) {
+      logger.error("Error revoking all user tokens:", error);
+    }
+  }
+}
+
+export const authService = new AuthService();
+export default authService;

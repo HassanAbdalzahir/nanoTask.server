@@ -1,0 +1,192 @@
+import { Request, Response, NextFunction } from "express";
+import { authService, RegisterData, LoginData } from "../services/auth.service";
+import { asyncHandler } from "../middleware/errorHandler";
+import { env } from "../config/env";
+
+export class AuthController {
+  register = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const {
+        name,
+        email,
+        password,
+        role,
+        managerId,
+        workspaceName,
+        workspaceDescription,
+      }: RegisterData = req.body;
+
+      const result = await authService.register({
+        name,
+        email,
+        password,
+        role,
+        managerId,
+        workspaceName,
+        workspaceDescription,
+      });
+
+      // Set httpOnly cookies for tokens
+      res.cookie("accessToken", result.accessToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 15 * 60 * 1000, // 15 minutes
+        path: "/",
+      });
+
+      res.cookie("refreshToken", result.refreshToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        path: "/",
+      });
+
+      res.status(201).json({
+        success: true,
+        message: "User registered successfully",
+        data: {
+          user: result.user,
+          workspace: result.workspace,
+          // Tokens also sent in response for initial setup (frontend can store if needed)
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+        },
+      });
+    }
+  );
+
+  login = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { email, password }: LoginData = req.body;
+      
+      // Extract IP address and user agent for logging
+      const ipAddress = req.ip || req.socket.remoteAddress || undefined;
+      const userAgent = req.get("user-agent") || undefined;
+
+      const result = await authService.login({ 
+        email, 
+        password,
+        ipAddress,
+        userAgent,
+      });
+
+      // Set httpOnly cookies for tokens
+      res.cookie("accessToken", result.accessToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 15 * 60 * 1000, // 15 minutes
+        path: "/",
+      });
+
+      res.cookie("refreshToken", result.refreshToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        path: "/",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Login successful",
+        data: {
+          user: result.user,
+          workspace: result.workspace,
+          // Tokens also sent in response for compatibility
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+        },
+      });
+    }
+  );
+
+  logout = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      // Get refresh token from cookie
+      const refreshToken = req.cookies.refreshToken;
+
+      if (refreshToken) {
+        // Revoke refresh token
+        await authService.revokeRefreshToken(refreshToken);
+      }
+
+      // Clear cookies
+      res.clearCookie("accessToken", { path: "/" });
+      res.clearCookie("refreshToken", { path: "/" });
+
+      res.status(200).json({
+        success: true,
+        message: "Logged out successfully",
+      });
+    }
+  );
+
+  getProfile = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          message: "User not authenticated",
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        data: {
+          user: req.user,
+        },
+      });
+    }
+  );
+
+  refreshToken = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      // Get refresh token from cookie or body
+      const refreshToken =
+        req.cookies.refreshToken || req.body.refreshToken;
+
+      if (!refreshToken) {
+        res.status(400).json({
+          success: false,
+          message: "Refresh token is required",
+        });
+        return;
+      }
+
+      const result = await authService.refreshAccessToken(refreshToken);
+
+      // Set new httpOnly cookies
+      res.cookie("accessToken", result.accessToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 15 * 60 * 1000, // 15 minutes
+        path: "/",
+      });
+
+      res.cookie("refreshToken", result.refreshToken, {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+        path: "/",
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Token refreshed successfully",
+        data: {
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+        },
+      });
+    }
+  );
+}
+
+export const authController = new AuthController();
+export default authController;

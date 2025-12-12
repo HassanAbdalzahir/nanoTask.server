@@ -1,0 +1,315 @@
+// Prisma Schema for NanoTask - PostgreSQL Database
+// This schema defines the relational structure for the hierarchical task management system
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+// Workspace model - Multi-tenant isolation
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  createdById String?  @unique @map("created_by_id") // Unique: one user creates one workspace
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  createdBy User?        @relation("WorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  users     User[]
+  tasks     Task[]
+  labels    Label[]
+  files     File[]
+  chatMessages ChatMessage[] @relation("ChatMessages")
+  announcements Announcement[] @relation("Announcements")
+
+  @@index([isActive])
+  @@index([name])
+  @@map("workspaces")
+}
+
+// User model - Hierarchical structure (CEO → Manager → Employee)
+model User {
+  id                   String   @id @default(uuid())
+  name                 String   @db.VarChar(100)
+  email                String   @db.VarChar(255)
+  password             String   // Hashed with bcrypt
+  role                 UserRole @default(EMPLOYEE)
+  managerId            String?  @map("manager_id")
+  workspaceId         String   @map("workspace_id")
+  requiresPasswordChange Boolean @default(false) @map("requires_password_change")
+  failedLoginAttempts  Int      @default(0) @map("failed_login_attempts")
+  lockedUntil          DateTime? @map("locked_until")
+  lastSeen             DateTime? @map("last_seen")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace            Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  manager             User?     @relation("UserHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
+  subordinates        User[]     @relation("UserHierarchy")
+  createdWorkspace    Workspace? @relation("WorkspaceCreator")
+  createdTasks        Task[]     @relation("TaskCreator")
+  assignedTasks       Task[]     @relation("TaskAssignee")
+  taskComments        TaskComment[]
+  refreshTokens       RefreshToken[]
+  chatMessages        ChatMessage[]
+  uploadedFiles       File[]     @relation("FileUploader")
+  loginLogs           LoginLog[]
+  createdAnnouncements Announcement[] @relation("AnnouncementCreator")
+  announcementViewers AnnouncementViewer[]
+
+  @@unique([email, workspaceId], name: "unique_email_per_workspace")
+  @@index([workspaceId])
+  @@index([managerId])
+  @@index([role])
+  @@index([email])
+  @@map("users")
+}
+
+enum UserRole {
+  CEO
+  MANAGER
+  EMPLOYEE
+}
+
+// Task model
+model Task {
+  id          String      @id @default(uuid())
+  title       String      @db.VarChar(200)
+  description String      @db.Text
+  status      TaskStatus  @default(PENDING)
+  priority    TaskPriority @default(MEDIUM)
+  assignedToId String     @map("assigned_to_id")
+  createdById  String     @map("created_by_id")
+  workspaceId String      @map("workspace_id")
+  deadline    DateTime?
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  assignedTo User          @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
+  createdBy  User          @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  comments   TaskComment[]
+  labels     TaskLabel[]
+  attachments TaskAttachment[]
+
+  @@index([workspaceId])
+  @@index([assignedToId])
+  @@index([createdById])
+  @@index([status])
+  @@index([priority])
+  @@index([deadline])
+  @@index([createdAt(sort: Desc)])
+  @@map("tasks")
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// Task Comment model
+model TaskComment {
+  id        String   @id @default(uuid())
+  taskId    String   @map("task_id")
+  userId    String   @map("user_id")
+  message   String   @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([userId])
+  @@map("task_comments")
+}
+
+// Label/Tag model for tasks
+model Label {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(50)
+  color       String   @db.VarChar(7) // Hex color
+  workspaceId String   @map("workspace_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks     TaskLabel[]
+
+  @@unique([name, workspaceId], name: "unique_label_per_workspace")
+  @@index([workspaceId])
+  @@map("labels")
+}
+
+// Task-Label junction table
+model TaskLabel {
+  id      String @id @default(uuid())
+  taskId  String @map("task_id")
+  labelId String @map("label_id")
+
+  // Relations
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, labelId])
+  @@index([taskId])
+  @@index([labelId])
+  @@map("task_labels")
+}
+
+// File attachment model
+model File {
+  id          String   @id @default(uuid())
+  filename    String   @db.VarChar(255)
+  originalName String  @db.VarChar(255) @map("original_name")
+  mimeType    String   @db.VarChar(100) @map("mime_type")
+  size        Int      // Size in bytes
+  path        String   @db.VarChar(500) // Storage path
+  workspaceId String   @map("workspace_id")
+  uploadedById String  @map("uploaded_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  uploadedBy  User              @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  attachments TaskAttachment[]
+
+  @@index([workspaceId])
+  @@index([uploadedById])
+  @@map("files")
+}
+
+// Task-File junction table
+model TaskAttachment {
+  id     String @id @default(uuid())
+  taskId String @map("task_id")
+  fileId String @map("file_id")
+
+  // Relations
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, fileId])
+  @@index([taskId])
+  @@index([fileId])
+  @@map("task_attachments")
+}
+
+// Refresh Token model for secure token rotation
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique @db.VarChar(500)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+// Chat Message model for workspace-level chat
+model ChatMessage {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  message     String   @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  workspace Workspace @relation("ChatMessages", fields: [workspaceId], references: [id], onDelete: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([createdAt(sort: Desc)])
+  @@map("chat_messages")
+}
+
+// Login Log model - Track user login attempts
+model LoginLog {
+  id          String   @id @default(uuid())
+  userId      String?  @map("user_id") // Nullable for failed logins where user doesn't exist
+  email       String   @db.VarChar(255) // Store email for historical reference
+  ipAddress   String?  @db.VarChar(45) @map("ip_address") // IPv4 or IPv6
+  userAgent   String?  @db.VarChar(500) @map("user_agent")
+  success     Boolean  @default(true)
+  failureReason String? @db.VarChar(255) @map("failure_reason")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([email])
+  @@index([success])
+  @@index([createdAt(sort: Desc)])
+  @@map("login_logs")
+}
+
+// Announcement model - Blog/announcements posted by CEO
+model Announcement {
+  id          String   @id @default(uuid())
+  title       String   @db.VarChar(200)
+  content     String   @db.Text
+  workspaceId String   @map("workspace_id")
+  createdById String   @map("created_by_id")
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace   Workspace            @relation("Announcements", fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User                 @relation("AnnouncementCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  viewers     AnnouncementViewer[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+  @@index([published])
+  @@index([createdAt(sort: Desc)])
+  @@map("announcements")
+}
+
+// Announcement-User junction table - Selected viewers for each announcement
+model AnnouncementViewer {
+  id             String       @id @default(uuid())
+  announcementId String       @map("announcement_id")
+  userId         String       @map("user_id")
+  emailSent      Boolean      @default(false) @map("email_sent")
+  emailSentAt    DateTime?    @map("email_sent_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  // Relations
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@index([announcementId])
+  @@index([userId])
+  @@map("announcement_viewers")
+}
