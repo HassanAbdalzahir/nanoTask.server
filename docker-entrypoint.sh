@@ -1,0 +1,65 @@
+#!/bin/sh
+set -e
+
+echo "🚀 Starting NanoTask Backend..."
+
+# Wait for PostgreSQL to be ready
+wait_for_postgres() {
+  echo "⏳ Waiting for PostgreSQL to be ready..."
+  PGHOST="${POSTGRES_HOST:-postgres}"
+  PGPORT="${POSTGRES_PORT:-5432}"
+  PGUSER="${POSTGRES_USER:-postgres}"
+  PGPASSWORD="${POSTGRES_PASSWORD:-postgres}"
+  
+  export PGHOST PGPORT PGUSER PGPASSWORD
+  
+  until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" >/dev/null 2>&1; do
+    echo "PostgreSQL is unavailable - sleeping"
+    sleep 2
+  done
+  echo "✅ PostgreSQL is ready!"
+}
+
+wait_for_postgres
+
+# Wait for Redis to be ready using a simple connection test
+wait_for_redis() {
+  if [ -n "$REDIS_URL" ]; then
+    echo "⏳ Waiting for Redis to be ready..."
+    # Extract host and port from REDIS_URL (format: redis://:password@host:port)
+    REDIS_HOST="redis"
+    REDIS_PORT="6379"
+    
+    # Try to extract from URL if it contains host:port
+    if echo "$REDIS_URL" | grep -q '@.*:'; then
+      REDIS_HOST=$(echo "$REDIS_URL" | sed -E 's|.*@([^:]+):.*|\1|')
+      REDIS_PORT=$(echo "$REDIS_URL" | sed -E 's|.*:([0-9]+).*|\1|')
+    fi
+    
+    # Wait for Redis using a simple TCP connection test
+    # Use sh built-in /dev/tcp if available, otherwise just wait and let the app handle connection errors
+    until (command -v nc >/dev/null && nc -z "$REDIS_HOST" "$REDIS_PORT" 2>/dev/null) || \
+          (timeout 1 sh -c "echo > /dev/tcp/$REDIS_HOST/$REDIS_PORT" 2>/dev/null); do
+      echo "Redis is unavailable - sleeping"
+      sleep 2
+    done
+    echo "✅ Redis is ready!"
+  fi
+}
+
+wait_for_redis
+
+# Generate Prisma Client (in case it wasn't generated during build)
+echo "📦 Generating Prisma Client..."
+npx prisma generate
+
+# Run migrations
+echo "🔄 Running database migrations..."
+npx prisma migrate deploy
+
+echo "✅ Migrations completed!"
+
+# Start the application
+echo "🎉 Starting application..."
+exec "$@"
+

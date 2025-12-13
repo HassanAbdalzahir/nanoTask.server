@@ -16,7 +16,14 @@
     "lint:fix": "eslint src --ext .ts --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
-    "prepare": "husky install"
+    "prepare": "husky install",
+    "docker:build": "docker-compose build",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "docker:logs": "docker-compose logs -f backend",
+    "docker:shell": "docker-compose exec backend sh",
+    "docker:migrate": "docker-compose exec backend npx prisma migrate deploy",
+    "docker:studio": "docker-compose exec backend npx prisma studio"
   },
   "keywords": [
     "task-management",
