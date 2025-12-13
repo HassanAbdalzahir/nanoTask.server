@@ -9,6 +9,7 @@ export const apiLimiter = rateLimit({
   message: "Too many requests from this IP, please try again later.",
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req: Request) => req.method === "OPTIONS", // Skip OPTIONS requests
   handler: (req: Request, res: Response) => {
     logger.warn(`Rate limit exceeded for IP: ${req.ip}`);
     res.status(429).json({
@@ -25,6 +26,7 @@ export const authLimiter = rateLimit({
   message: "Too many authentication attempts, please try again later.",
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req: Request) => req.method === "OPTIONS", // Skip OPTIONS requests
   skipSuccessfulRequests: true, // Don't count successful requests
   handler: (req: Request, res: Response) => {
     logger.warn(`Auth rate limit exceeded for IP: ${req.ip}`);
@@ -42,6 +44,7 @@ export const refreshLimiter = rateLimit({
   message: "Too many token refresh attempts, please try again later.",
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req: Request) => req.method === "OPTIONS", // Skip OPTIONS requests
   handler: (req: Request, res: Response) => {
     logger.warn(`Refresh token rate limit exceeded for IP: ${req.ip}`);
     res.status(429).json({

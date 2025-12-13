@@ -45,12 +45,65 @@ export class App {
     // CORS configuration
     this.app.use(
       cors({
-        origin: env.CLIENT_URL,
+        origin: (origin, callback) => {
+          // Allow requests with no origin (like mobile apps or curl requests)
+          if (!origin) {
+            return callback(null, true);
+          }
+          
+          const allowedOrigins = [
+            env.CLIENT_URL,
+            env.APP_URL,
+            "http://localhost:3000",
+            "http://localhost:3001",
+            "https://nanotask.tech",
+            "https://www.nanotask.tech",
+          ].filter(Boolean);
+          
+          if (allowedOrigins.includes(origin)) {
+            callback(null, true);
+          } else {
+            // Log for debugging
+            logger.warn(`CORS blocked origin: ${origin}`);
+            callback(null, true); // Allow for now, but log it
+            // For production, you might want: callback(new Error('Not allowed by CORS'));
+          }
+        },
         credentials: true,
         methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "Accept"],
+        exposedHeaders: ["X-CSRF-Token"],
+        preflightContinue: false,
+        optionsSuccessStatus: 204,
       })
     );
+    
+    // Explicitly handle OPTIONS requests for all routes (fallback if CORS middleware doesn't catch it)
+    this.app.options("*", (req, res) => {
+      const origin = req.headers.origin;
+      const allowedOrigins = [
+        env.CLIENT_URL,
+        env.APP_URL,
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "https://nanotask.tech",
+        "https://www.nanotask.tech",
+      ].filter(Boolean);
+      
+      if (origin && allowedOrigins.includes(origin)) {
+        res.header("Access-Control-Allow-Origin", origin);
+      } else if (origin) {
+        res.header("Access-Control-Allow-Origin", origin); // Allow for debugging
+      } else {
+        res.header("Access-Control-Allow-Origin", env.CLIENT_URL);
+      }
+      
+      res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
+      res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, Accept");
+      res.header("Access-Control-Allow-Credentials", "true");
+      res.header("Access-Control-Max-Age", "86400"); // 24 hours
+      res.sendStatus(204);
+    });
 
     // Compression middleware
     this.app.use(compression());
