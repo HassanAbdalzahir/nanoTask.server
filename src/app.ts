@@ -124,6 +124,15 @@ export class App {
       })
     );
 
+    // Log incoming Origin headers for debugging CORS issues
+    this.app.use((req, _res, next) => {
+      const origin = req.headers.origin as string | undefined;
+      if (origin) {
+        logger.info(`Incoming request origin: ${origin}, method: ${req.method}, path: ${req.path}`);
+      }
+      next();
+    });
+
     // Health check endpoint
     this.app.get("/health", (_req, res) => {
       res.status(200).json({

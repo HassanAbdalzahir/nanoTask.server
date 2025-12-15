@@ -63,7 +63,9 @@ export const generateCsrfToken = (
   res.cookie("csrf-token", token, {
     httpOnly: false, // Must be accessible to JavaScript for header
     secure: env.NODE_ENV === "production",
-    sameSite: "strict",
+    // For cross-subdomain requests (e.g., frontend on nanotask.tech -> api.nanotask.tech)
+    // we need SameSite=None and Secure to allow the cookie to be sent.
+    sameSite: env.NODE_ENV === "production" ? "none" : "lax",
     maxAge: 3600000, // 1 hour
   });
 
