@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { asyncHandler } from "../middleware/errorHandler";
-import { announcementService, CreateAnnouncementData, UpdateAnnouncementData, AnnouncementAttachmentInput } from "../services/announcement.service";
+import { announcementService, AnnouncementAttachmentInput } from "../services/announcement.service";
 
 export class AnnouncementController {
   // Create announcement (CEO only)
