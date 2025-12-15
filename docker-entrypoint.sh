@@ -61,5 +61,15 @@ echo "✅ Migrations completed!"
 
 # Start the application
 echo "🎉 Starting application..."
+
+# Verify critical native modules exist (fail fast with actionable message)
+if [ ! -f "node_modules/bcrypt/lib/binding/$(ls node_modules/bcrypt/lib/binding 2>/dev/null | head -n1)/bcrypt_lib.node" ]; then
+  echo "ERROR: bcrypt native binding not found in node_modules. This usually means the production image lacks compiled native modules."
+  echo "Fix options:"
+  echo "  - Rebuild the Docker image using the multi-stage build so node_modules are copied from the builder stage (recommended)."
+  echo "  - Or install build tools in the production image and run 'npm rebuild bcrypt' during build."
+  exit 1
+fi
+
 exec "$@"
 

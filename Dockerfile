@@ -35,8 +35,8 @@ RUN apk add --no-cache openssl postgresql-client netcat-openbsd
 # Copy package files
 COPY package*.json ./
 
-# Install only production dependencies (skip scripts to avoid husky install)
-RUN npm ci --omit=dev --ignore-scripts
+# Copy node_modules built in the builder stage so native binaries (e.g. bcrypt) are present
+COPY --from=builder /app/node_modules ./node_modules
 
 # Install Prisma CLI globally for migrations
 RUN npm install -g prisma@^5.19.1
