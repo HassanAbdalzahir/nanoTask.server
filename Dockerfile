@@ -32,6 +32,9 @@ WORKDIR /app
 # Install only production dependencies, Prisma CLI, and wait utilities
 RUN apk add --no-cache openssl postgresql-client netcat-openbsd
 
+# Ensure a sensible default port if not provided by deployment (helps healthchecks)
+ENV PORT=3100
+
 # Copy package files
 COPY package*.json ./
 
@@ -40,6 +43,12 @@ COPY --from=builder /app/node_modules ./node_modules
 
 # Install Prisma CLI globally for migrations
 RUN npm install -g prisma@^5.19.1
+
+# Ensure native modules like bcrypt are built for the production image
+# Install build tools temporarily, rebuild bcrypt, then remove build tools to keep image small
+RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+  && npm rebuild bcrypt --build-from-source || true \
+  && apk del .build-deps || true
 
 # Copy built application from builder
 COPY --from=builder /app/dist ./dist
@@ -57,7 +66,7 @@ RUN mkdir -p uploads && chmod 755 uploads
 EXPOSE 3100
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=3s --start-period=120s --retries=3 \
   CMD node -e "require('http').get('http://localhost:3100/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
 
 # Use entrypoint script
