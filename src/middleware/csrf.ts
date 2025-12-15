@@ -29,6 +29,15 @@ export const csrfProtection = (
     return next();
   }
 
+  // If this response just generated a CSRF token, allow the request to proceed
+  // This covers the flow where we call `generateCsrfToken` before `csrfProtection`
+  // (e.g., /login or /register) and need to permit the initial request that
+  // emits the token to the client.
+  if (!tokenFromHeader && !tokenFromCookie && (res as any).locals?.csrfGenerated) {
+    logger.info("CSRF token missing but token was generated for this response - allowing request");
+    return next();
+  }
+
   // If tokens are present, they must match
   if (tokenFromHeader || tokenFromCookie) {
     if (!tokenFromHeader || !tokenFromCookie || tokenFromHeader !== tokenFromCookie) {
@@ -71,6 +80,18 @@ export const generateCsrfToken = (
 
   // Also set in response header for client to read
   res.setHeader("X-CSRF-Token", token);
+
+  // Mark request so that csrfProtection can allow the same initial request
+  // that generated the token (useful for endpoints like /login or /register
+  // where we emit a token to the client in the same response).
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (res as any).locals = (res as any).locals || {};
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (res as any).locals.csrfGenerated = true;
+  } catch (err) {
+    logger.warn("Failed to mark csrfGenerated", err);
+  }
 
   next();
 };
