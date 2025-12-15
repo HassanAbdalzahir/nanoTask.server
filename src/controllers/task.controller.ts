@@ -312,6 +312,39 @@ export class TaskController {
     }
   );
 
+  addAttachment = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { taskId } = req.params;
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "User not authenticated" });
+        return;
+      }
+
+      const user = req.user!;
+
+      // multer stores file on req.file
+      const uploadedFile = (req as any).file;
+      if (!uploadedFile) {
+        res.status(400).json({ success: false, message: "No file uploaded" });
+        return;
+      }
+
+      const fileRecord = await taskService.addAttachment(
+        taskId,
+        {
+          buffer: uploadedFile.buffer,
+          originalName: uploadedFile.originalname,
+          mimeType: uploadedFile.mimetype,
+          size: uploadedFile.size,
+        },
+        user.id,
+        user.workspaceId
+      );
+
+      res.status(201).json({ success: true, message: "File uploaded", data: { file: fileRecord } });
+    }
+  );
+
   deleteTask = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       const { taskId } = req.params;

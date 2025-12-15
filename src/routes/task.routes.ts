@@ -4,6 +4,7 @@ import { authenticateToken } from "../middleware/auth.middleware";
 import { apiLimiter } from "../middleware/rateLimiter";
 import { validate, schemas } from "../middleware/validation";
 import { csrfProtection } from "../middleware/csrf";
+import multer from "multer";
 
 const router = Router();
 
@@ -335,6 +336,40 @@ router.put(
   validate(schemas.updateTask),
   taskController.updateTask
 );
+
+// Attachments upload (multipart/form-data)
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+router.post(
+  "/:taskId/attachments",
+  csrfProtection,
+  upload.single("file"),
+  taskController.addAttachment
+);
+
+/**
+ * @swagger
+ * /api/tasks/{taskId}/attachments:
+ *   post:
+ *     summary: Upload an attachment to a task
+ *     tags: [Tasks]
+ *     security:
+ *       - bearerAuth: []
+ *     consumes:
+ *       - multipart/form-data
+ *     parameters:
+ *       - in: path
+ *         name: taskId
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: formData
+ *         name: file
+ *         type: file
+ *         required: true
+ *     responses:
+ *       201:
+ *         description: File uploaded successfully
+ */
 
 /**
  * @swagger

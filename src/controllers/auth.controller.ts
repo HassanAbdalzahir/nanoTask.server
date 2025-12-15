@@ -186,6 +186,74 @@ export class AuthController {
       });
     }
   );
+
+  sendVerification = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { email } = req.body as { email?: string };
+      if (!email) {
+        res.status(400).json({ success: false, message: "Email is required" });
+        return;
+      }
+
+      const ok = await authService.sendVerificationCode(email);
+      if (ok) {
+        res.status(200).json({ success: true, message: "Verification code sent" });
+      } else {
+        res.status(500).json({ success: false, message: "Failed to send verification code" });
+      }
+    }
+  );
+
+  verifyEmail = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { email, code } = req.body as { email?: string; code?: string };
+      if (!email || !code) {
+        res.status(400).json({ success: false, message: "Email and code are required" });
+        return;
+      }
+
+      await authService.verifyEmail(email, code);
+
+      // Auto-login: generate tokens and set cookies
+
+      // Fetch user record
+      const userRecord = await (await import("../lib/prisma")).default.user.findFirst({ where: { email } });
+
+      if (userRecord) {
+        const accessToken = authService.generateAccessToken(userRecord as any);
+        const refreshToken = await authService.generateRefreshToken(userRecord.id);
+
+        res.cookie("accessToken", accessToken, {
+          httpOnly: true,
+          secure: env.NODE_ENV === "production",
+          sameSite: "strict",
+          maxAge: 15 * 60 * 1000, // 15 minutes
+          path: "/",
+        });
+
+        res.cookie("refreshToken", refreshToken, {
+          httpOnly: true,
+          secure: env.NODE_ENV === "production",
+          sameSite: "strict",
+          maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+          path: "/",
+        });
+
+        res.status(200).json({
+          success: true,
+          message: "Email verified successfully",
+          data: {
+            user: { ...userRecord, password: undefined },
+            accessToken,
+            refreshToken,
+          },
+        });
+        return;
+      }
+
+      res.status(200).json({ success: true, message: "Email verified successfully" });
+    }
+  );
 }
 
 export const authController = new AuthController();

@@ -84,6 +84,19 @@ export const schemas = {
     }),
   }),
 
+  verifyEmail: z.object({
+    body: z.object({
+      email: z.string().email().toLowerCase().trim(),
+      code: z.string().min(4).max(12).trim(),
+    }),
+  }),
+
+  sendVerification: z.object({
+    body: z.object({
+      email: z.string().email().toLowerCase().trim(),
+    }),
+  }),
+
   // Task schemas
   createTask: z.object({
     body: z.object({

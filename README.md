@@ -177,6 +177,18 @@ Content-Type: application/json
 }
 ```
 
+### Email verification (new)
+
+After registering, a verification code is sent to the provided email address. Use the following endpoints to manage verification:
+
+- `POST /api/auth/send-verification` { email }
+- `POST /api/auth/verify-email` { email, code }
+
+Note: Login will be blocked until the email is verified.
+
+Database migration: After pulling these changes, run `npm run prisma:migrate` (or `npx prisma migrate dev --name add-email-verification`) to add the new columns to the `users` table.
+
+
 ### Get user profile
 
 ```http

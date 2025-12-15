@@ -1100,6 +1100,66 @@ export class TaskService {
     }
   }
 
+  async addAttachment(
+    taskId: string,
+    file: { buffer: Buffer; originalName: string; mimeType: string; size: number },
+    uploadedBy: string,
+    workspaceId: string
+  ): Promise<any> {
+    try {
+      // Validate task exists and belongs to workspace
+      const task = await prisma.task.findUnique({ where: { id: taskId } });
+      if (!task) throw createError("Task not found", 404);
+      if (task.workspaceId !== workspaceId) throw createError("Task does not belong to your workspace", 403);
+
+      // Prepare filename and key
+      const timestamp = Date.now();
+      const safeName = `${timestamp}-${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+
+      // Try S3 upload first
+      let fileUrl: string | null = null;
+      try {
+        const { storageService } = await import("./storage.service");
+        fileUrl = await storageService.uploadBuffer(file.buffer, safeName, file.mimeType);
+      } catch (e) {
+        // ignore S3 errors and fallback to local storage
+      }
+
+      let pathValue = fileUrl;
+      if (!fileUrl) {
+        // Save to local disk
+        const fs = await import("fs/promises");
+        const path = await import("path");
+        const uploadDir = process.env.UPLOAD_DIR || "./uploads";
+        await fs.mkdir(uploadDir, { recursive: true });
+        const fullPath = path.join(uploadDir, safeName);
+        await fs.writeFile(fullPath, file.buffer);
+        pathValue = fullPath;
+      }
+
+      // Create File record
+      const fileRecord = await prisma.file.create({
+        data: {
+          filename: safeName,
+          originalName: file.originalName,
+          mimeType: file.mimeType,
+          size: file.size,
+          path: pathValue || "",
+          workspaceId,
+          uploadedById: uploadedBy,
+        },
+      });
+
+      // Create attachment link
+      await prisma.taskAttachment.create({ data: { taskId, fileId: fileRecord.id } });
+
+      return fileRecord;
+    } catch (error) {
+      logger.error("Error adding attachment:", error);
+      throw error;
+    }
+  }
+
   async getTasksByStatus(
     status: TaskStatus,
     userId: string,

@@ -210,6 +210,73 @@ router.post(
   authController.refreshToken
 );
 
+/**
+ * @swagger
+ * /api/auth/send-verification:
+ *   post:
+ *     summary: Send a verification code to an email address
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 example: "john.doe@example.com"
+ *     responses:
+ *       200:
+ *         description: Verification code sent
+ */
+router.post(
+  "/send-verification",
+  generateCsrfToken,
+  authLimiter,
+  csrfProtection,
+  validate(schemas.sendVerification),
+  authController.sendVerification
+);
+
+/**
+ * @swagger
+ * /api/auth/verify-email:
+ *   post:
+ *     summary: Verify email with a code
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - code
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               code:
+ *                 type: string
+ *                 description: Verification code sent via email
+ *     responses:
+ *       200:
+ *         description: Email verified
+ */
+router.post(
+  "/verify-email",
+  generateCsrfToken,
+  authLimiter,
+  csrfProtection,
+  validate(schemas.verifyEmail),
+  authController.verifyEmail
+);
+
 router.post(
   "/logout",
   authenticateToken,

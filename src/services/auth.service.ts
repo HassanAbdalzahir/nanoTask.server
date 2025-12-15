@@ -111,6 +111,65 @@ export class AuthService {
     }
   }
 
+  // Generate a numeric verification code
+  private generateVerificationCode(length = 6): string {
+    const min = Math.pow(10, length - 1);
+    const max = Math.pow(10, length) - 1;
+    return Math.floor(Math.random() * (max - min + 1) + min).toString();
+  }
+
+  async sendVerificationCode(email: string): Promise<boolean> {
+    const user = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
+    if (!user) throw createError("User not found", 404);
+
+    const code = this.generateVerificationCode();
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        emailVerificationCode: code,
+        emailVerificationExpires: expiresAt,
+      },
+    });
+
+    try {
+      await (await import("./email.service")).emailService.sendVerificationEmail(user.email, user.name, code);
+      return true;
+    } catch (e) {
+      logger.error("Failed to send verification email:", e);
+      return false;
+    }
+  }
+
+  async verifyEmail(email: string, code: string): Promise<boolean> {
+    const user = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
+    if (!user) throw createError("User not found", 404);
+
+    if (!user.emailVerificationCode || !user.emailVerificationExpires) {
+      throw createError("No verification code found. Please request a new one.", 400);
+    }
+
+    if (user.emailVerificationExpires < new Date()) {
+      throw createError("Verification code has expired. Please request a new one.", 400);
+    }
+
+    if (user.emailVerificationCode !== code) {
+      throw createError("Invalid verification code", 400);
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        emailVerified: true,
+        emailVerificationCode: null,
+        emailVerificationExpires: null,
+      },
+    });
+
+    return true;
+  }
+
   // Check if account is locked
   private isAccountLocked(user: any): boolean {
     if (!user.lockedUntil) return false;
@@ -211,17 +270,34 @@ export class AuthService {
           return { user, workspace };
         });
 
-        const accessToken = this.generateAccessToken(result.user);
-        const refreshToken = await this.generateRefreshToken(result.user.id);
+        // Create verification code and send email
+        const code = this.generateVerificationCode();
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-        logger.info(
-          `New CEO registered: ${result.user.email} with workspace: ${result.workspace.name}`
-        );
+        await prisma.user.update({
+          where: { id: result.user.id },
+          data: {
+            emailVerificationCode: code,
+            emailVerificationExpires: expiresAt,
+            emailVerified: false,
+          },
+        });
 
+        // Send verification email (best-effort)
+        try {
+          const { email } = result.user;
+          await (await import("./email.service")).emailService.sendVerificationEmail(email, result.user.name, code);
+        } catch (e) {
+          logger.warn("Failed to send verification email:", e);
+        }
+
+        logger.info(`New CEO registered: ${result.user.email} with workspace: ${result.workspace.name}`);
+
+        // Don't automatically authenticate - require email verification
         return {
           user: { ...result.user, password: undefined },
-          accessToken,
-          refreshToken,
+          accessToken: "",
+          refreshToken: "",
           workspace: result.workspace,
         };
       }
@@ -281,17 +357,33 @@ export class AuthService {
         },
       });
 
-      const accessToken = this.generateAccessToken(user);
-      const refreshToken = await this.generateRefreshToken(user.id);
+      // Create verification code and send email
+      const code = this.generateVerificationCode();
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-      logger.info(
-        `New user registered: ${user.email} with role ${user.role} in workspace: ${manager.workspaceId}`
-      );
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerificationCode: code,
+          emailVerificationExpires: expiresAt,
+          emailVerified: false,
+        },
+      });
 
+      // Send verification email (best-effort)
+      try {
+        await (await import("./email.service")).emailService.sendVerificationEmail(user.email, user.name, code);
+      } catch (e) {
+        logger.warn("Failed to send verification email:", e);
+      }
+
+      logger.info(`New user registered: ${user.email} with role ${user.role} in workspace: ${manager.workspaceId}`);
+
+      // Do not auto-authenticate; return empty tokens to let frontend prompt verification
       return {
         user: { ...user, password: undefined },
-        accessToken,
-        refreshToken,
+        accessToken: "",
+        refreshToken: "",
       };
     } catch (error) {
       logger.error("Registration error:", error);
@@ -362,6 +454,19 @@ export class AuthService {
           failureReason: "Invalid password",
         });
         throw createError("Invalid email or password", 401);
+      }
+
+      // Check email verification
+      if (!user.emailVerified) {
+        await this.logLoginAttempt({
+          userId: user.id,
+          email: user.email,
+          ipAddress: data.ipAddress,
+          userAgent: data.userAgent,
+          success: false,
+          failureReason: "Email not verified",
+        });
+        throw createError("Email not verified. Please verify your email before logging in.", 403);
       }
 
       // Reset failed attempts on successful login

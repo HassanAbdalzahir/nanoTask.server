@@ -52,6 +52,14 @@ export const env = {
   SMTP_FROM_EMAIL: process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || "noreply@nanotask.com", // Defaults to SMTP_USER to avoid sender rejection
   SMTP_FROM_NAME: process.env.SMTP_FROM_NAME || "NanoTask",
   APP_URL: process.env.APP_URL || process.env.CLIENT_URL || "http://localhost:3000",
+  // S3 Configuration
+  S3_PROVIDER: process.env.S3_PROVIDER || "",
+  S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID || "",
+  S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY || "",
+  S3_REGION: process.env.S3_REGION || "",
+  S3_BUCKET: process.env.S3_BUCKET || "",
+  S3_ENDPOINT: process.env.S3_ENDPOINT || "",
+  S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE === "true" || false,
 } as const;
 
 // Validate required environment variables
