@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { asyncHandler } from "../middleware/errorHandler";
-import { announcementService, CreateAnnouncementData, UpdateAnnouncementData } from "../services/announcement.service";
+import { announcementService, CreateAnnouncementData, UpdateAnnouncementData, AnnouncementAttachmentInput } from "../services/announcement.service";
 
 export class AnnouncementController {
   // Create announcement (CEO only)
@@ -15,6 +15,14 @@ export class AnnouncementController {
 
     const { title, content, viewerIds, published } = req.body as CreateAnnouncementData;
 
+    // Handle attached files from multer (memory storage)
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    const attachments: AnnouncementAttachmentInput[] = files.map((f) => ({
+      originalName: f.originalname,
+      buffer: f.buffer,
+      mimetype: f.mimetype,
+    }));
+
     const announcement = await announcementService.createAnnouncement(
       {
         title,
@@ -23,7 +31,8 @@ export class AnnouncementController {
         published,
       },
       req.user.id,
-      req.user.workspaceId
+      req.user.workspaceId,
+      attachments
     );
 
     res.status(201).json({
@@ -91,6 +100,14 @@ export class AnnouncementController {
     const { id } = req.params;
     const { title, content, viewerIds, published } = req.body as UpdateAnnouncementData;
 
+    // Handle attached files from multer (memory storage)
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    const attachments = files.map((f) => ({
+      originalName: f.originalname,
+      buffer: f.buffer,
+      mimetype: f.mimetype,
+    }));
+
     const announcement = await announcementService.updateAnnouncement(
       id,
       {
@@ -100,7 +117,8 @@ export class AnnouncementController {
         published,
       },
       req.user.id,
-      req.user.workspaceId
+      req.user.workspaceId,
+      attachments
     );
 
     res.status(200).json({
@@ -132,6 +150,20 @@ export class AnnouncementController {
       success: true,
       message: "Announcement deleted successfully",
     });
+  });
+
+  // Delete attachment from announcement
+  deleteAttachment = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "User not authenticated" });
+      return;
+    }
+
+    const { id, attachmentId } = req.params;
+
+    await announcementService.deleteAnnouncementAttachment(attachmentId, req.user.id, req.user.workspaceId);
+
+    res.status(200).json({ success: true, message: "Attachment deleted successfully" });
   });
 }
 

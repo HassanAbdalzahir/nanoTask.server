@@ -280,6 +280,8 @@ model Announcement {
   id          String   @id @default(uuid())
   title       String   @db.VarChar(200)
   content     String   @db.Text
+  // Optional attachments (images or other files)
+  attachments AnnouncementAttachment[]
   workspaceId String   @map("workspace_id")
   createdById String   @map("created_by_id")
   published   Boolean  @default(true)
@@ -296,6 +298,24 @@ model Announcement {
   @@index([published])
   @@index([createdAt(sort: Desc)])
   @@map("announcements")
+}
+
+// Attachments uploaded to S3 for announcements (images or files)
+model AnnouncementAttachment {
+  id             String   @id @default(uuid())
+  announcementId String   @map("announcement_id")
+  type           String   @db.VarChar(50) // 'image' or 'attachment'
+  filename       String   @db.VarChar(255)
+  mime           String   @db.VarChar(100)
+  s3Key          String   @db.VarChar(500)
+  url            String   @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relations
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@index([announcementId])
+  @@map("announcement_attachments")
 }
 
 // Announcement-User junction table - Selected viewers for each announcement

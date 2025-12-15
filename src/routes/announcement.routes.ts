@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { announcementController } from "../controllers/announcement.controller";
+import multer from "multer";
 import {
   authenticateToken,
   requireRole,
@@ -9,6 +10,8 @@ import { csrfProtection } from "../middleware/csrf";
 import { UserRole } from "@prisma/client";
 
 const router = Router();
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -25,7 +28,7 @@ router.use(apiLimiter);
  *     requestBody:
  *       required: true
  *       content:
- *         application/json:
+ *         multipart/form-data:
  *           schema:
  *             type: object
  *             required:
@@ -47,6 +50,12 @@ router.use(apiLimiter);
  *               published:
  *                 type: boolean
  *                 default: true
+ *               attachments:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                   format: binary
+ *                 description: "Optional images or files to upload (will be stored under /nanotask)"
  *     responses:
  *       201:
  *         description: Announcement created successfully
@@ -55,6 +64,7 @@ router.use(apiLimiter);
  */
 router.post(
   "/",
+  upload.array("attachments", 5),
   csrfProtection,
   requireRole([UserRole.CEO]),
   announcementController.create
@@ -140,6 +150,42 @@ router.put(
   csrfProtection,
   requireRole([UserRole.CEO]),
   announcementController.update
+);
+
+/**
+ * @swagger
+ * /api/announcements/:id/attachments/:attachmentId:
+ *   delete:
+ *     summary: Delete an attachment from an announcement (CEO only)
+ *     tags: [Announcements]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: path
+ *         name: attachmentId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Attachment deleted successfully
+ *       403:
+ *         description: Only CEO can delete attachments
+ *       404:
+ *         description: Attachment not found
+ */
+
+// Delete attachment: DELETE /api/announcements/:id/attachments/:attachmentId
+router.delete(
+  "/:id/attachments/:attachmentId",
+  csrfProtection,
+  requireRole([UserRole.CEO]),
+  announcementController.deleteAttachment
 );
 
 /**

@@ -3,12 +3,19 @@ import { createError } from "../middleware/errorHandler";
 import logger from "../utils/logger";
 import { emailService } from "./email.service";
 import { env } from "../config/env";
+import { storageService } from "./storage.service";
 
 export interface CreateAnnouncementData {
   title: string;
   content: string;
   viewerIds: string[]; // Array of user IDs who can view this announcement
   published?: boolean;
+}
+
+export interface AnnouncementAttachmentInput {
+  originalName: string;
+  buffer: Buffer;
+  mimetype: string;
 }
 
 export interface UpdateAnnouncementData {
@@ -24,6 +31,7 @@ export class AnnouncementService {
     data: CreateAnnouncementData,
     createdById: string,
     workspaceId: string
+    , attachments?: AnnouncementAttachmentInput[]
   ) {
     try {
       // Verify user is CEO
@@ -93,6 +101,42 @@ export class AnnouncementService {
         return newAnnouncement;
       });
 
+      // Handle attachments (upload to S3 and create records)
+      if (attachments && attachments.length > 0) {
+        for (const file of attachments) {
+          try {
+            // Determine type
+            const type = file.mimetype && file.mimetype.startsWith("image/") ? "image" : "attachment";
+
+            // Build S3 key: /nanotask/<workspaceId>/<YYYY>/<MM>/<timestamp>_<filename>
+            const now = new Date();
+            const y = now.getUTCFullYear();
+            const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+            const prefix = `nanotask/${workspaceId}/${y}-${m}`;
+            const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            const key = `${prefix}/${safeName}`;
+
+            const url = await storageService.uploadBuffer(file.buffer, key, file.mimetype);
+
+            if (url) {
+              await prisma.announcementAttachment.create({
+                data: {
+                  announcementId: announcement.id,
+                  type,
+                  filename: file.originalName,
+                  mime: file.mimetype,
+                  s3Key: key,
+                  url,
+                },
+              });
+            }
+          } catch (uploadErr) {
+            logger.error("Failed to upload or save announcement attachment:", uploadErr);
+            // continue with other attachments
+          }
+        }
+      }
+
       // Fetch announcement with viewers for email notification
       const announcementWithViewers = await prisma.announcement.findUnique({
         where: { id: announcement.id },
@@ -104,6 +148,7 @@ export class AnnouncementService {
               email: true,
             },
           },
+          attachments: true,
           viewers: {
             include: {
               user: {
@@ -136,6 +181,7 @@ export class AnnouncementService {
               email: true,
             },
           },
+          attachments: true,
           viewers: {
             include: {
               user: {
@@ -155,6 +201,49 @@ export class AnnouncementService {
     }
   }
 
+  // Delete an attachment by id (only announcement creator / CEO)
+  async deleteAnnouncementAttachment(attachmentId: string, userId: string, workspaceId: string) {
+    try {
+      const attachment = await prisma.announcementAttachment.findUnique({
+        where: { id: attachmentId },
+        include: { announcement: true },
+      });
+
+      if (!attachment) {
+        throw createError("Attachment not found", 404);
+      }
+
+      const announcement = attachment.announcement;
+      if (!announcement) {
+        throw createError("Announcement not found for this attachment", 404);
+      }
+
+      if (announcement.workspaceId !== workspaceId) {
+        throw createError("Attachment not found", 404);
+      }
+
+      if (announcement.createdById !== userId) {
+        throw createError("You can only delete attachments from your own announcements", 403);
+      }
+
+      // Delete from S3 (best-effort)
+      if (attachment.s3Key) {
+        try {
+          await storageService.deleteKey(attachment.s3Key);
+        } catch (err) {
+          logger.warn("Failed to delete S3 key for attachment, continuing to remove DB record", err);
+        }
+      }
+
+      await prisma.announcementAttachment.delete({ where: { id: attachmentId } });
+
+      return true;
+    } catch (error) {
+      logger.error("Error deleting announcement attachment:", error);
+      throw error;
+    }
+  }
+
   // Send email notifications to viewers
   private async sendAnnouncementEmails(announcement: any): Promise<void> {
     if (!announcement.viewers || announcement.viewers.length === 0) {
@@ -168,6 +257,9 @@ export class AnnouncementService {
       try {
         const user = viewer.user;
         if (!user || !user.email) continue;
+
+        // If there's an image attachment, embed the first image like a post header
+        const firstImage = announcement.attachments?.find((a: any) => a.type === "image");
 
         const emailHtml = `
           <!DOCTYPE html>
@@ -193,7 +285,18 @@ export class AnnouncementService {
                 <p>Hello ${user.name},</p>
                 <p>A new announcement has been posted by ${announcement.createdBy.name}:</p>
                 <div class="title">${announcement.title}</div>
+                ${firstImage ? `<div style="text-align:center;margin-top:10px;"><img src="${firstImage.url}" alt="${firstImage.filename}" style="max-width:100%;height:auto;border-radius:6px;"/></div>` : ""}
                 <div style="white-space: pre-wrap; margin-top: 15px;">${announcement.content}</div>
+                ${announcement.attachments && announcement.attachments.length > 0 ? `
+                  <div style="margin-top: 15px;">
+                    <strong>Attachments:</strong>
+                    <ul>
+                      ${announcement.attachments
+                        .map((a: any) => `<li><a href="${a.url}">${a.filename}</a></li>`)
+                        .join("")}
+                    </ul>
+                  </div>
+                ` : ""}
                 <a href="${announcementUrl}" class="button">View Announcement</a>
               </div>
               <div class="footer">
@@ -257,6 +360,7 @@ export class AnnouncementService {
                 email: true,
               },
             },
+            attachments: true,
             viewers: {
               include: {
                 user: {
@@ -292,6 +396,7 @@ export class AnnouncementService {
                 email: true,
               },
             },
+            attachments: true,
             viewers: {
               include: {
                 user: {
@@ -381,6 +486,7 @@ export class AnnouncementService {
     data: UpdateAnnouncementData,
     userId: string,
     workspaceId: string
+    , attachments?: AnnouncementAttachmentInput[]
   ) {
     try {
       const user = await prisma.user.findUnique({
@@ -457,6 +563,38 @@ export class AnnouncementService {
         }
       });
 
+      // Handle attachments upload for update
+      if (attachments && attachments.length > 0) {
+        for (const file of attachments) {
+          try {
+            const type = file.mimetype && file.mimetype.startsWith("image/") ? "image" : "attachment";
+            const now = new Date();
+            const y = now.getUTCFullYear();
+            const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+            const prefix = `nanotask/${workspaceId}/${y}-${m}`;
+            const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            const key = `${prefix}/${safeName}`;
+
+            const url = await storageService.uploadBuffer(file.buffer, key, file.mimetype);
+
+            if (url) {
+              await prisma.announcementAttachment.create({
+                data: {
+                  announcementId: announcementId,
+                  type,
+                  filename: file.originalName,
+                  mime: file.mimetype,
+                  s3Key: key,
+                  url,
+                },
+              });
+            }
+          } catch (uploadErr) {
+            logger.error("Failed to upload or save announcement attachment (update):", uploadErr);
+          }
+        }
+      }
+
       // If announcement was just published and has viewers, send emails
       if (data.published === true && data.viewerIds && data.viewerIds.length > 0) {
         const announcementWithViewers = await prisma.announcement.findUnique({
@@ -490,6 +628,38 @@ export class AnnouncementService {
         }
       }
 
+      // Handle attachments if provided (upload to S3 and create records)
+      if (attachments && attachments.length > 0) {
+        for (const file of attachments) {
+          try {
+            const type = file.mimetype && file.mimetype.startsWith("image/") ? "image" : "attachment";
+            const now = new Date();
+            const y = now.getUTCFullYear();
+            const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+            const prefix = `nanotask/${workspaceId}/${y}-${m}`;
+            const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            const key = `${prefix}/${safeName}`;
+
+            const url = await storageService.uploadBuffer(file.buffer, key, file.mimetype);
+
+            if (url) {
+              await prisma.announcementAttachment.create({
+                data: {
+                  announcementId: announcementId,
+                  type,
+                  filename: file.originalName,
+                  mime: file.mimetype,
+                  s3Key: key,
+                  url,
+                },
+              });
+            }
+          } catch (uploadErr) {
+            logger.error("Failed to upload or save announcement attachment (update):", uploadErr);
+          }
+        }
+      }
+
       return await prisma.announcement.findUnique({
         where: { id: announcementId },
         include: {
@@ -500,6 +670,7 @@ export class AnnouncementService {
               email: true,
             },
           },
+          attachments: true,
           viewers: {
             include: {
               user: {

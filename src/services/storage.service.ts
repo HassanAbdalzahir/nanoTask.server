@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { env } from "../config/env";
 import logger from "../utils/logger";
 
@@ -56,6 +56,23 @@ class StorageService {
     } catch (error) {
       logger.error("S3 upload failed:", error);
       return null;
+    }
+  }
+
+  async deleteKey(key: string): Promise<boolean> {
+    if (!this.client || !this.bucket) return false;
+
+    try {
+      await this.client.send(
+        new DeleteObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        })
+      );
+      return true;
+    } catch (error) {
+      logger.error("S3 delete failed:", error);
+      return false;
     }
   }
 }
