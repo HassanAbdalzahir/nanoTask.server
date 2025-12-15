@@ -1,7 +1,11 @@
 #!/bin/sh
 set -e
+set -o pipefail
 
 echo "🚀 Starting NanoTask Backend..."
+
+# Brief environment summary for debugging (avoid printing secrets)
+echo "ENV SUMMARY: NODE_ENV=${NODE_ENV:-unset}, PORT=${PORT:-3100}, POSTGRES_HOST=${POSTGRES_HOST:-unset}, POSTGRES_PORT=${POSTGRES_PORT:-unset}, POSTGRES_USER=${POSTGRES_USER:-unset}"
 
 # Wait for PostgreSQL to be ready
 wait_for_postgres() {
@@ -71,5 +75,18 @@ if [ ! -f "node_modules/bcrypt/lib/binding/$(ls node_modules/bcrypt/lib/binding 
   exit 1
 fi
 
-exec "$@"
+echo "About to exec: $*"
+
+"$@" || {
+  rc=$?
+  echo "ERROR: Process exited with code $rc"
+  echo "--- Container environment (redacted) ---"
+  echo "POSTGRES_HOST=${POSTGRES_HOST:-unset}"
+  echo "POSTGRES_PORT=${POSTGRES_PORT:-unset}"
+  echo "POSTGRES_USER=${POSTGRES_USER:-unset}"
+  echo "NODE_ENV=${NODE_ENV:-unset}"
+  echo "APP will sleep for 10 minutes to allow log inspection"
+  sleep 600
+  exit $rc
+}
 
