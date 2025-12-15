@@ -53,6 +53,15 @@ wait_for_redis() {
 
 wait_for_redis
 
+# If DEBUG_ENTRYPOINT is set, enable shell tracing for diagnostics
+if [ "${DEBUG_ENTRYPOINT:-0}" = "1" ]; then
+  echo "DEBUG: Enabling shell tracing (set -x)"
+  set -x
+fi
+
+# Print a brief message on exit to aid debugging
+trap 'rc=$?; echo "Entrypoint exiting with code $rc"; if [ $rc -ne 0 ]; then echo "Sleeping for 10 minutes to allow log inspection"; sleep 600; fi' EXIT
+
 # Generate Prisma Client (in case it wasn't generated during build)
 echo "📦 Generating Prisma Client..."
 npx prisma generate
