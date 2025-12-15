@@ -60,6 +60,8 @@ export const env = {
   S3_BUCKET: process.env.S3_BUCKET || "",
   S3_ENDPOINT: process.env.S3_ENDPOINT || "",
   S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE === "true" || false,
+  // Trust proxy setting for Express (important when running behind a reverse proxy)
+  TRUST_PROXY: process.env.TRUST_PROXY === "true" || process.env.NODE_ENV === "production",
 } as const;
 
 // Validate required environment variables

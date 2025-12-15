@@ -30,6 +30,9 @@ export class App {
   }
 
   private initializeMiddlewares(): void {
+    // Respect reverse proxy headers when configured
+    this.app.set("trust proxy", env.TRUST_PROXY);
+
     // Security middleware
     this.app.use(helmet({
       contentSecurityPolicy: {

@@ -11,11 +11,8 @@ describe("Announcement attachments", () => {
   let attachmentId: string;
 
   beforeAll(async () => {
-    // Ensure workspace exists
-    let ws = await prisma.workspace.findFirst();
-    if (!ws) {
-      ws = await prisma.workspace.create({ data: { name: `test-ws-${Date.now()}` } });
-    }
+    // Create an isolated workspace for this test to avoid cross-test races
+    const ws = await prisma.workspace.create({ data: { name: `test-ws-attachments-${Date.now()}` } });
     workspaceId = ws.id;
 
     // Create a CEO user
@@ -62,6 +59,7 @@ describe("Announcement attachments", () => {
     await (prisma as any).announcementAttachment.deleteMany({ where: { announcementId } }).catch(() => {});
     await prisma.announcement.deleteMany({ where: { id: announcementId } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: ceoId } }).catch(() => {});
+    await prisma.workspace.deleteMany({ where: { id: workspaceId } }).catch(() => {});
     await prisma.$disconnect();
   });
 

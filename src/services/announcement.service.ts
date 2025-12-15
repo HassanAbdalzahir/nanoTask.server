@@ -51,16 +51,23 @@ export class AnnouncementService {
         throw createError("Workspace mismatch", 403);
       }
 
+      // Normalize viewer IDs (handle string vs array from multipart/form-data)
+      const viewerIds: string[] = Array.isArray(data.viewerIds)
+        ? data.viewerIds
+        : data.viewerIds
+        ? [data.viewerIds]
+        : [];
+
       // Validate viewer IDs (all must be in the same workspace)
-      if (data.viewerIds && data.viewerIds.length > 0) {
+      if (viewerIds.length > 0) {
         const viewers = await prisma.user.findMany({
           where: {
-            id: { in: data.viewerIds },
+            id: { in: viewerIds },
             workspaceId: workspaceId,
           },
         });
 
-        if (viewers.length !== data.viewerIds.length) {
+        if (viewers.length !== viewerIds.length) {
           throw createError("Some viewer IDs are invalid or not in your workspace", 400);
         }
       }
@@ -88,9 +95,9 @@ export class AnnouncementService {
         });
 
         // Create viewer relationships
-        if (data.viewerIds && data.viewerIds.length > 0) {
+        if (viewerIds.length > 0) {
           await tx.announcementViewer.createMany({
-            data: data.viewerIds.map((userId) => ({
+            data: viewerIds.map((userId) => ({
               announcementId: newAnnouncement.id,
               userId: userId,
               emailSent: false,
@@ -517,16 +524,24 @@ export class AnnouncementService {
         throw createError("You can only update your own announcements", 403);
       }
 
+      // Normalize viewer IDs (handle string vs array from multipart/form-data)
+      const viewerIds: string[] | undefined =
+        data.viewerIds === undefined
+          ? undefined
+          : Array.isArray(data.viewerIds)
+          ? data.viewerIds
+          : [data.viewerIds];
+
       // Validate viewer IDs if provided
-      if (data.viewerIds && data.viewerIds.length > 0) {
+      if (viewerIds && viewerIds.length > 0) {
         const viewers = await prisma.user.findMany({
           where: {
-            id: { in: data.viewerIds },
+            id: { in: viewerIds },
             workspaceId: workspaceId,
           },
         });
 
-        if (viewers.length !== data.viewerIds.length) {
+        if (viewers.length !== viewerIds.length) {
           throw createError("Some viewer IDs are invalid or not in your workspace", 400);
         }
       }
@@ -544,16 +559,16 @@ export class AnnouncementService {
         });
 
         // Update viewers if provided
-        if (data.viewerIds !== undefined) {
+        if (viewerIds !== undefined) {
           // Delete existing viewers
           await tx.announcementViewer.deleteMany({
             where: { announcementId: announcementId },
           });
 
           // Create new viewers
-          if (data.viewerIds.length > 0) {
+          if (viewerIds && viewerIds.length > 0) {
             await tx.announcementViewer.createMany({
-              data: data.viewerIds.map((viewerId) => ({
+              data: viewerIds.map((viewerId) => ({
                 announcementId: announcementId,
                 userId: viewerId,
                 emailSent: false, // Reset email sent status when viewers change
