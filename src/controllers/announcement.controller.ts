@@ -159,7 +159,7 @@ export class AnnouncementController {
       return;
     }
 
-    const { id, attachmentId } = req.params;
+    const { attachmentId } = req.params;
 
     await announcementService.deleteAnnouncementAttachment(attachmentId, req.user.id, req.user.workspaceId);
 
