@@ -40,6 +40,30 @@ export const csrfProtection = (
 
   // If tokens are present, they must match
   if (tokenFromHeader || tokenFromCookie) {
+    // If header is missing but cookie is present, allow when Origin is an allowed origin
+    // This helps cross-subdomain single-page apps where reading the cookie and
+    // sending the header may not happen in the same request. We still validate
+    // the Origin to reduce CSRF risk.
+    if (!tokenFromHeader && tokenFromCookie) {
+      const origin = req.headers.origin as string | undefined;
+      const allowedOrigins = [
+        env.CLIENT_URL,
+        env.APP_URL,
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "https://nanotask.tech",
+        "https://www.nanotask.tech",
+      ].filter(Boolean);
+
+      if (origin && allowedOrigins.includes(origin)) {
+        logger.warn("CSRF header missing but cookie present and origin allowed - accepting request", {
+          origin,
+          path: req.path,
+        });
+        return next();
+      }
+    }
+
     if (!tokenFromHeader || !tokenFromCookie || tokenFromHeader !== tokenFromCookie) {
       logger.warn("CSRF token validation failed", {
         ip: req.ip,
