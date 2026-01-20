@@ -19,6 +19,8 @@ export interface CreateTaskData {
   deadline?: Date;
   priority?: TaskPriority;
   labels?: string[];
+  projectId?: string;
+  attachments?: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }>;
 }
 
 export interface UpdateTaskData {
@@ -33,6 +35,7 @@ export interface UpdateTaskData {
 
 export interface AddCommentData {
   message: string;
+  attachments?: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }>;
 }
 
 export class TaskService {
@@ -55,6 +58,15 @@ export class TaskService {
       // Verify the creator exists and belongs to the workspace
       const creator = await prisma.user.findUnique({
         where: { id: createdBy },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          workspaceId: true,
+          canCreateProjects: true,
+          canAssignTasks: true,
+        },
       });
 
       if (!creator) {
@@ -78,6 +90,19 @@ export class TaskService {
         throw createError("Assignee does not belong to this workspace", 403);
       }
 
+      // Verify project if provided
+      if (data.projectId) {
+        const project = await prisma.project.findUnique({
+          where: { id: data.projectId },
+        });
+        if (!project) {
+          throw createError("Project not found", 404);
+        }
+        if (project.workspaceId !== workspaceId) {
+          throw createError("Project does not belong to this workspace", 403);
+        }
+      }
+
       // CEOs can assign tasks to anyone in their workspace
       if (creator.role === UserRole.CEO) {
         const task = await prisma.task.create({
@@ -87,6 +112,7 @@ export class TaskService {
             assignedToId: data.assignedTo,
             createdById: createdBy,
             workspaceId,
+            projectId: data.projectId || null,
             status: TaskStatus.PENDING,
             priority: data.priority || TaskPriority.MEDIUM,
             deadline: data.deadline,
@@ -161,34 +187,157 @@ export class TaskService {
             });
         }
 
+        // Handle attachments if provided
+        if (data.attachments && data.attachments.length > 0) {
+          const { storageService } = await import("./storage.service");
+          for (const file of data.attachments) {
+            try {
+              const now = new Date();
+              const y = now.getUTCFullYear();
+              const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+              const prefix = `nanotask/${workspaceId}/tasks/${y}-${m}`;
+              const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+              const key = `${prefix}/${safeName}`;
+
+              const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+              if (!fileUrl) {
+                logger.error(`Failed to upload attachment: ${file.originalName}`);
+                continue;
+              }
+
+              const fileRecord = await prisma.file.create({
+                data: {
+                  filename: safeName,
+                  originalName: file.originalName,
+                  mimeType: file.mimeType,
+                  size: file.size,
+                  path: fileUrl,
+                  workspaceId,
+                  uploadedById: createdBy,
+                },
+              });
+
+              await prisma.taskAttachment.create({
+                data: { taskId: task.id, fileId: fileRecord.id },
+              });
+            } catch (error) {
+              logger.error(`Error uploading attachment ${file.originalName}:`, error);
+            }
+          }
+        }
+
         logger.info(
           `Task created: ${task.title} by ${createdBy} for ${data.assignedTo} in workspace: ${workspaceId}`
         );
 
-        return task;
-      }
-
-      // Managers can assign tasks to their direct subordinates
-      if (creator.role === UserRole.MANAGER) {
-        const isDirectSubordinate = await prisma.user.findFirst({
-          where: {
-            id: data.assignedTo,
-            managerId: createdBy,
-            workspaceId,
+        // Fetch task with attachments
+        const taskWithAttachments = await prisma.task.findUnique({
+          where: { id: task.id },
+          include: {
+            assignedTo: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+              },
+            },
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+              },
+            },
+            labels: {
+              include: {
+                label: true,
+              },
+            },
+            comments: {
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                  },
+                },
+              },
+              orderBy: { createdAt: "asc" },
+            },
+            attachments: {
+              include: {
+                file: true,
+              },
+            },
+            project: true,
           },
         });
 
-        if (!isDirectSubordinate) {
-          throw createError(
-            "You can only assign tasks to your direct subordinates",
-            403
-          );
+        return taskWithAttachments || task;
+      }
+
+      // Check if user has permission to assign tasks
+      if (creator.role === UserRole.EMPLOYEE && !creator.canAssignTasks) {
+        throw createError("You do not have permission to assign tasks", 403);
+      }
+
+      if (creator.role === UserRole.MANAGER && !creator.canAssignTasks) {
+        throw createError("You do not have permission to assign tasks", 403);
+      }
+
+      // Managers can assign tasks to their direct subordinates or themselves
+      if (creator.role === UserRole.MANAGER) {
+        // Allow self-assignment
+        if (data.assignedTo === createdBy) {
+          // Self-assignment is allowed
+        } else {
+          const isDirectSubordinate = await prisma.user.findFirst({
+            where: {
+              id: data.assignedTo,
+              managerId: createdBy,
+              workspaceId,
+            },
+          });
+
+          if (!isDirectSubordinate) {
+            // Check if user has any subordinates - if not, allow self-assignment
+            const subordinates = await prisma.user.findMany({
+              where: {
+                managerId: createdBy,
+                workspaceId,
+              },
+              take: 1,
+            });
+
+            if (subordinates.length === 0) {
+              // No subordinates, allow self-assignment only
+              if (data.assignedTo !== createdBy) {
+                throw createError(
+                  "You have no subordinates. You can only assign tasks to yourself.",
+                  403
+                );
+              }
+            } else {
+              throw createError(
+                "You can only assign tasks to your direct subordinates or yourself",
+                403
+              );
+            }
+          }
         }
       }
 
-      // Employees cannot assign tasks
-      if (creator.role === UserRole.EMPLOYEE) {
-        throw createError("Employees cannot assign tasks", 403);
+      // Employees with canAssignTasks permission can only assign to themselves
+      if (creator.role === UserRole.EMPLOYEE && creator.canAssignTasks) {
+        if (data.assignedTo !== createdBy) {
+          throw createError(
+            "You can only assign tasks to yourself",
+            403
+          );
+        }
       }
 
       const task = await prisma.task.create({
@@ -198,6 +347,7 @@ export class TaskService {
           assignedToId: data.assignedTo,
           createdById: createdBy,
           workspaceId,
+          projectId: data.projectId || null,
           status: TaskStatus.PENDING,
           priority: data.priority || TaskPriority.MEDIUM,
           deadline: data.deadline,
@@ -240,9 +390,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
         },
       });
 
@@ -272,11 +433,101 @@ export class TaskService {
           });
       }
 
+      // Handle attachments if provided
+      if (data.attachments && data.attachments.length > 0) {
+        const { storageService } = await import("./storage.service");
+        for (const file of data.attachments) {
+          try {
+            const now = new Date();
+            const y = now.getUTCFullYear();
+            const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+            const prefix = `nanotask/${workspaceId}/tasks/${y}-${m}`;
+            const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            const key = `${prefix}/${safeName}`;
+
+            const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+            if (!fileUrl) {
+              logger.error(`Failed to upload attachment: ${file.originalName}`);
+              continue;
+            }
+
+            const fileRecord = await prisma.file.create({
+              data: {
+                filename: safeName,
+                originalName: file.originalName,
+                mimeType: file.mimeType,
+                size: file.size,
+                path: fileUrl,
+                workspaceId,
+                uploadedById: createdBy,
+              },
+            });
+
+            await prisma.taskAttachment.create({
+              data: { taskId: task.id, fileId: fileRecord.id },
+            });
+          } catch (error) {
+            logger.error(`Error uploading attachment ${file.originalName}:`, error);
+          }
+        }
+      }
+
       logger.info(
         `Task created: ${task.title} by ${createdBy} for ${data.assignedTo} in workspace: ${workspaceId}`
       );
 
-      return task;
+      // Fetch task with attachments
+      const taskWithAttachments = await prisma.task.findUnique({
+        where: { id: task.id },
+        include: {
+          assignedTo: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+            },
+          },
+          createdBy: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+            },
+          },
+          labels: {
+            include: {
+              label: true,
+            },
+          },
+          comments: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                },
+              },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
+        },
+      });
+
+      return taskWithAttachments || task;
     } catch (error) {
       logger.error("Error creating task:", error);
       throw error;
@@ -323,9 +574,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -382,9 +644,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -451,9 +724,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -507,9 +791,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -647,14 +942,34 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
             },
           },
+        },
+      });
+
+      // Get the user who made the update
+      const updatedByUser = await prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          name: true,
+          email: true,
         },
       });
 
@@ -677,10 +992,54 @@ export class TaskService {
           status,
           userId
         );
+      }
 
-        // Send email notification to manager if subordinate updated their task status
+      // Send email notifications for ALL status changes
+      if (updatedByUser) {
+        // Email to task creator (if different from updater)
+        if (task.createdById !== userId && updatedTask.createdBy?.email) {
+          emailService
+            .sendTaskStatusChangeEmail(
+              updatedTask.createdBy.email,
+              updatedTask.createdBy.name,
+              {
+                id: updatedTask.id,
+                title: updatedTask.title,
+                status: updatedTask.status,
+              },
+              {
+                name: updatedByUser.name,
+                email: updatedByUser.email,
+              }
+            )
+            .catch((error) => {
+              logger.error("Failed to send task status change email to creator:", error);
+            });
+        }
+
+        // Email to task assignee (if different from updater)
+        if (task.assignedToId !== userId && updatedTask.assignedTo?.email) {
+          emailService
+            .sendTaskStatusChangeEmail(
+              updatedTask.assignedTo.email,
+              updatedTask.assignedTo.name,
+              {
+                id: updatedTask.id,
+                title: updatedTask.title,
+                status: updatedTask.status,
+              },
+              {
+                name: updatedByUser.name,
+                email: updatedByUser.email,
+              }
+            )
+            .catch((error) => {
+              logger.error("Failed to send task status change email to assignee:", error);
+            });
+        }
+
+        // Email to manager if subordinate updated their task status
         if (task.assignedToId === userId) {
-          // Get the assignee to find their manager
           const assignee = await prisma.user.findUnique({
             where: { id: task.assignedToId },
             include: {
@@ -695,33 +1054,23 @@ export class TaskService {
           });
 
           if (assignee?.manager && assignee.manager.email) {
-            const updatedByUser = await prisma.user.findUnique({
-              where: { id: userId },
-              select: {
-                name: true,
-                email: true,
-              },
-            });
-
-            if (updatedByUser) {
-              emailService
-                .sendTaskStatusChangeEmail(
-                  assignee.manager.email,
-                  assignee.manager.name,
-                  {
-                    id: updatedTask.id,
-                    title: updatedTask.title,
-                    status: updatedTask.status,
-                  },
-                  {
-                    name: updatedByUser.name,
-                    email: updatedByUser.email,
-                  }
-                )
-                .catch((error) => {
-                  logger.error("Failed to send task status change email:", error);
-                });
-            }
+            emailService
+              .sendTaskStatusChangeEmail(
+                assignee.manager.email,
+                assignee.manager.name,
+                {
+                  id: updatedTask.id,
+                  title: updatedTask.title,
+                  status: updatedTask.status,
+                },
+                {
+                  name: updatedByUser.name,
+                  email: updatedByUser.email,
+                }
+              )
+              .catch((error) => {
+                logger.error("Failed to send task status change email to manager:", error);
+              });
           }
         }
       }
@@ -867,9 +1216,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -935,7 +1295,7 @@ export class TaskService {
       }
 
       // Create comment
-      await prisma.taskComment.create({
+      const comment = await prisma.taskComment.create({
         data: {
           taskId,
           userId,
@@ -951,6 +1311,45 @@ export class TaskService {
           },
         },
       });
+
+      // Handle attachments if provided
+      if (data.attachments && data.attachments.length > 0) {
+        const { storageService } = await import("./storage.service");
+        for (const file of data.attachments) {
+          try {
+            const now = new Date();
+            const y = now.getUTCFullYear();
+            const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+            const prefix = `nanotask/${workspaceId}/comments/${y}-${m}`;
+            const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+            const key = `${prefix}/${safeName}`;
+
+            const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+            if (!fileUrl) {
+              logger.error(`Failed to upload comment attachment: ${file.originalName}`);
+              continue;
+            }
+
+            const fileRecord = await prisma.file.create({
+              data: {
+                filename: safeName,
+                originalName: file.originalName,
+                mimeType: file.mimeType,
+                size: file.size,
+                path: fileUrl,
+                workspaceId,
+                uploadedById: userId,
+              },
+            });
+
+            await prisma.commentAttachment.create({
+              data: { commentId: comment.id, fileId: fileRecord.id },
+            });
+          } catch (error) {
+            logger.error(`Error uploading comment attachment ${file.originalName}:`, error);
+          }
+        }
+      }
 
       // Get updated task with all relations
       const updatedTask = await prisma.task.findUnique({
@@ -981,9 +1380,20 @@ export class TaskService {
                   email: true,
                 },
               },
+              attachments: {
+                include: {
+                  file: true,
+                },
+              },
             },
             orderBy: { createdAt: "asc" },
           },
+          attachments: {
+            include: {
+              file: true,
+            },
+          },
+          project: true,
           labels: {
             include: {
               label: true,
@@ -1112,29 +1522,20 @@ export class TaskService {
       if (!task) throw createError("Task not found", 404);
       if (task.workspaceId !== workspaceId) throw createError("Task does not belong to your workspace", 403);
 
-      // Prepare filename and key
-      const timestamp = Date.now();
-      const safeName = `${timestamp}-${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      // Build S3 key: /nanotask/<workspaceId>/tasks/<YYYY>/<MM>/<timestamp>_<filename>
+      const now = new Date();
+      const y = now.getUTCFullYear();
+      const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+      const prefix = `nanotask/${workspaceId}/tasks/${y}-${m}`;
+      const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const key = `${prefix}/${safeName}`;
 
-      // Try S3 upload first
-      let fileUrl: string | null = null;
-      try {
-        const { storageService } = await import("./storage.service");
-        fileUrl = await storageService.uploadBuffer(file.buffer, safeName, file.mimeType);
-      } catch (e) {
-        // ignore S3 errors and fallback to local storage
-      }
-
-      let pathValue = fileUrl;
+      // Upload to S3
+      const { storageService } = await import("./storage.service");
+      const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+      
       if (!fileUrl) {
-        // Save to local disk
-        const fs = await import("fs/promises");
-        const path = await import("path");
-        const uploadDir = process.env.UPLOAD_DIR || "./uploads";
-        await fs.mkdir(uploadDir, { recursive: true });
-        const fullPath = path.join(uploadDir, safeName);
-        await fs.writeFile(fullPath, file.buffer);
-        pathValue = fullPath;
+        throw createError("Failed to upload file to S3. Please check S3 configuration.", 500);
       }
 
       // Create File record
@@ -1144,7 +1545,7 @@ export class TaskService {
           originalName: file.originalName,
           mimeType: file.mimeType,
           size: file.size,
-          path: pathValue || "",
+          path: fileUrl,
           workspaceId,
           uploadedById: uploadedBy,
         },

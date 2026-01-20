@@ -15,7 +15,7 @@ export class UserController {
       }
 
       const currentUser = req.user!;
-      const { name, email, password, role, managerId } = req.body;
+      const { name, email, password, role, managerId, canCreateProjects, canAssignTasks, canViewAllAttendance } = req.body;
 
       // Validate required fields
       if (!name || !email || !password || !role) {
@@ -57,7 +57,16 @@ export class UserController {
       }
 
       const newUser = await userService.createUser(
-        { name, email, password, role: userRole, managerId },
+        { 
+          name, 
+          email, 
+          password, 
+          role: userRole, 
+          managerId,
+          canCreateProjects: canCreateProjects === true || canCreateProjects === "true",
+          canAssignTasks: canAssignTasks === true || canAssignTasks === "true",
+          canViewAllAttendance: canViewAllAttendance === true || canViewAllAttendance === "true",
+        },
         currentUser.workspaceId,
         currentUser.id
       );

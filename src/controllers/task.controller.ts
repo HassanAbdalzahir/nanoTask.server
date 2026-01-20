@@ -20,7 +20,7 @@ export class TaskController {
       }
 
       const user = req.user!;
-      const { title, description, assignedTo, deadline, priority, labels }: CreateTaskData =
+      const { title, description, assignedTo, deadline, priority, labels, projectId }: CreateTaskData =
         req.body;
 
       // Validate required fields
@@ -32,6 +32,20 @@ export class TaskController {
         return;
       }
 
+      // Handle file attachments if present (from multipart/form-data)
+      const uploadedFiles = (req as any).files;
+      let attachments: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }> | undefined;
+      
+      if (uploadedFiles) {
+        const filesArray = Array.isArray(uploadedFiles) ? uploadedFiles : Object.values(uploadedFiles);
+        attachments = filesArray.map((file: any) => ({
+          buffer: file.buffer,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          size: file.size,
+        }));
+      }
+
       const task = await taskService.createTask(
         {
           title,
@@ -40,6 +54,8 @@ export class TaskController {
           deadline: deadline ? new Date(deadline) : undefined,
           priority: priority as TaskPriority | undefined,
           labels,
+          projectId,
+          attachments,
         },
         user.id,
         user.workspaceId
@@ -294,10 +310,24 @@ export class TaskController {
         return;
       }
 
+      // Handle file attachments if present (from multipart/form-data)
+      const uploadedFiles = (req as any).files;
+      let attachments: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }> | undefined;
+      
+      if (uploadedFiles) {
+        const filesArray = Array.isArray(uploadedFiles) ? uploadedFiles : Object.values(uploadedFiles);
+        attachments = filesArray.map((file: any) => ({
+          buffer: file.buffer,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          size: file.size,
+        }));
+      }
+
       const user = req.user!;
       const task = await taskService.addComment(
         taskId,
-        { message: message.trim() },
+        { message: message.trim(), attachments },
         user.id,
         user.workspaceId
       );

@@ -227,6 +227,9 @@ export class UserService {
       password: string;
       role: UserRole;
       managerId?: string;
+      canCreateProjects?: boolean;
+      canAssignTasks?: boolean;
+      canViewAllAttendance?: boolean;
     },
     workspaceId: string,
     createdBy: string
@@ -295,8 +298,13 @@ export class UserService {
           password: hashedPassword,
           role: userData.role,
           managerId: userData.managerId,
-        workspaceId,
-        requiresPasswordChange: true,
+          workspaceId,
+          canCreateProjects: userData.canCreateProjects || false,
+          canAssignTasks: userData.canAssignTasks || false,
+          // Only CEO can grant view-all-attendance permission
+          canViewAllAttendance:
+            creator.role === UserRole.CEO ? userData.canViewAllAttendance || false : false,
+          requiresPasswordChange: true,
         },
         select: {
           id: true,
@@ -305,6 +313,9 @@ export class UserService {
           role: true,
           workspaceId: true,
           managerId: true,
+          canCreateProjects: true,
+          canAssignTasks: true,
+          canViewAllAttendance: true,
           requiresPasswordChange: true,
           createdAt: true,
           updatedAt: true,

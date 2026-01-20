@@ -61,7 +61,9 @@ export const env = {
   S3_ENDPOINT: process.env.S3_ENDPOINT || "",
   S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE === "true" || false,
   // Trust proxy setting for Express (important when running behind a reverse proxy)
-  TRUST_PROXY: process.env.TRUST_PROXY === "true" || process.env.NODE_ENV === "production",
+  // Accepts either a string IP/CIDR or empty string. Do NOT default to `true` in production
+  // which is permissive and will be rejected by express-rate-limit.
+  TRUST_PROXY: process.env.TRUST_PROXY || "",
 } as const;
 
 // Validate required environment variables

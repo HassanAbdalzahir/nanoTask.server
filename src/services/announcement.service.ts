@@ -72,6 +72,9 @@ export class AnnouncementService {
         }
       }
 
+      // Normalize published (accept string or boolean)
+      const publishedNormalized = typeof data.published === "string" ? data.published === "true" : data.published;
+
       // Create announcement with viewers in a transaction
       const announcement = await prisma.$transaction(async (tx) => {
         // Create announcement
@@ -81,7 +84,7 @@ export class AnnouncementService {
             content: data.content,
             workspaceId: workspaceId,
             createdById: createdById,
-            published: data.published !== undefined ? data.published : true,
+            published: publishedNormalized !== undefined ? publishedNormalized : true,
           },
           include: {
             createdBy: {
@@ -546,6 +549,9 @@ export class AnnouncementService {
         }
       }
 
+      // Normalize published for update (accept string or boolean)
+      const publishedUpdate = data.published === undefined ? undefined : (typeof data.published === "string" ? data.published === "true" : data.published);
+
       // Update announcement and viewers in a transaction
       await prisma.$transaction(async (tx) => {
         // Update announcement
@@ -554,7 +560,7 @@ export class AnnouncementService {
           data: {
             title: data.title,
             content: data.content,
-            published: data.published,
+            published: publishedUpdate,
           },
         });
 
@@ -611,7 +617,7 @@ export class AnnouncementService {
       }
 
       // If announcement was just published and has viewers, send emails
-      if (data.published === true && data.viewerIds && data.viewerIds.length > 0) {
+      if (publishedUpdate === true && data.viewerIds && data.viewerIds.length > 0) {
         const announcementWithViewers = await prisma.announcement.findUnique({
           where: { id: announcementId },
           include: {

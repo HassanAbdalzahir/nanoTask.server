@@ -14,7 +14,8 @@ export class AnnouncementController {
     }
 
     const { title, content, viewerIds } = req.body;
-    const published = req.body.published === "true";
+    // Normalize published from either boolean or string values
+    const published = req.body.published === undefined ? undefined : (req.body.published === "true" || req.body.published === true);
 
     // Handle attached files from multer (memory storage)
     const files = (req.files as Express.Multer.File[] | undefined) || [];
@@ -100,7 +101,8 @@ export class AnnouncementController {
 
     const { id } = req.params;
     const { title, content, viewerIds } = req.body;
-    const published = req.body.published === undefined ? undefined : req.body.published === "true";
+    // Normalize published from either boolean or string values
+    const published = req.body.published === undefined ? undefined : (req.body.published === "true" || req.body.published === true);
 
     // Handle attached files from multer (memory storage)
     const files = (req.files as Express.Multer.File[] | undefined) || [];

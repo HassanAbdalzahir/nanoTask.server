@@ -25,8 +25,10 @@ model Workspace {
   createdBy User?        @relation("WorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
   users     User[]
   tasks     Task[]
+  projects  Project[]
   labels    Label[]
   files     File[]
+  attendanceRecords Attendance[]
   chatMessages ChatMessage[] @relation("ChatMessages")
   announcements Announcement[] @relation("Announcements")
 
@@ -47,6 +49,9 @@ model User {
   role                 UserRole @default(EMPLOYEE)
   managerId            String?  @map("manager_id")
   workspaceId         String   @map("workspace_id")
+  canCreateProjects    Boolean  @default(false) @map("can_create_projects")
+  canAssignTasks       Boolean  @default(false) @map("can_assign_tasks")
+  canViewAllAttendance Boolean  @default(false) @map("can_view_all_attendance")
   requiresPasswordChange Boolean @default(false) @map("requires_password_change")
   failedLoginAttempts  Int      @default(0) @map("failed_login_attempts")
   lockedUntil          DateTime? @map("locked_until")
@@ -61,11 +66,13 @@ model User {
   createdWorkspace    Workspace? @relation("WorkspaceCreator")
   createdTasks        Task[]     @relation("TaskCreator")
   assignedTasks       Task[]     @relation("TaskAssignee")
+  createdProjects     Project[]  @relation("ProjectCreator")
   taskComments        TaskComment[]
   refreshTokens       RefreshToken[]
   chatMessages        ChatMessage[]
   uploadedFiles       File[]     @relation("FileUploader")
   loginLogs           LoginLog[]
+  attendanceRecords   Attendance[]
   createdAnnouncements Announcement[] @relation("AnnouncementCreator")
   announcementViewers AnnouncementViewer[]
 
@@ -83,6 +90,26 @@ enum UserRole {
   EMPLOYEE
 }
 
+// Project model - Container for tasks
+model Project {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(200)
+  description String?  @db.Text
+  workspaceId String   @map("workspace_id")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  tasks     Task[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+  @@map("projects")
+}
+
 // Task model
 model Task {
   id          String      @id @default(uuid())
@@ -93,6 +120,7 @@ model Task {
   assignedToId String     @map("assigned_to_id")
   createdById  String     @map("created_by_id")
   workspaceId String      @map("workspace_id")
+  projectId   String?     @map("project_id")
   deadline    DateTime?
   createdAt   DateTime    @default(now()) @map("created_at")
   updatedAt   DateTime    @updatedAt @map("updated_at")
@@ -101,6 +129,7 @@ model Task {
   workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   assignedTo User          @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
   createdBy  User          @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  project    Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
   comments   TaskComment[]
   labels     TaskLabel[]
   attachments TaskAttachment[]
@@ -108,6 +137,7 @@ model Task {
   @@index([workspaceId])
   @@index([assignedToId])
   @@index([createdById])
+  @@index([projectId])
   @@index([status])
   @@index([priority])
   @@index([deadline])
@@ -141,6 +171,7 @@ model TaskComment {
   // Relations
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attachments CommentAttachment[]
 
   @@index([taskId])
   @@index([userId])
@@ -197,6 +228,7 @@ model File {
   workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   uploadedBy  User              @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   attachments TaskAttachment[]
+  commentAttachments CommentAttachment[]
 
   @@index([workspaceId])
   @@index([uploadedById])
@@ -275,6 +307,27 @@ model LoginLog {
   @@map("login_logs")
 }
 
+// Attendance model - Track user daily check-in with location
+model Attendance {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  workspaceId  String   @map("workspace_id")
+  checkedInAt  DateTime @default(now()) @map("checked_in_at")
+  latitude     Float?
+  longitude    Float?
+  accuracy     Float?
+  locationText String?  @db.VarChar(255) @map("location_text")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, checkedInAt(sort: Desc)])
+  @@index([userId, checkedInAt(sort: Desc)])
+  @@map("attendance_records")
+}
+
 // Announcement model - Blog/announcements posted by CEO
 model Announcement {
   id          String   @id @default(uuid())
@@ -335,4 +388,20 @@ model AnnouncementViewer {
   @@index([announcementId])
   @@index([userId])
   @@map("announcement_viewers")
+}
+
+// Comment-File junction table for comment attachments
+model CommentAttachment {
+  id        String @id @default(uuid())
+  commentId String @map("comment_id")
+  fileId    String @map("file_id")
+
+  // Relations
+  comment TaskComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  file    File        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, fileId])
+  @@index([commentId])
+  @@index([fileId])
+  @@map("comment_attachments")
 }

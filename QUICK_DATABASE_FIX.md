@@ -61,3 +61,4 @@ Database connection verified
 
 *If you still have issues, check DATABASE_SETUP.md for detailed troubleshooting.*
 
+

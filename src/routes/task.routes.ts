@@ -83,12 +83,7 @@ router.use(apiLimiter);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post(
-  "/",
-  csrfProtection,
-  validate(schemas.createTask),
-  taskController.createTask
-);
+// Task creation route is defined below with file upload support
 
 /**
  * @swagger
@@ -339,6 +334,26 @@ router.put(
 
 // Attachments upload (multipart/form-data)
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const uploadMultiple = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+// Task creation with optional attachments
+router.post(
+  "/",
+  csrfProtection,
+  uploadMultiple.array("attachments", 10),
+  validate(schemas.createTask),
+  taskController.createTask
+);
+
+// Comment creation with optional attachments
+router.post(
+  "/:taskId/comments",
+  csrfProtection,
+  uploadMultiple.array("attachments", 10),
+  validate(schemas.addComment),
+  taskController.addComment
+);
+
 router.post(
   "/:taskId/attachments",
   csrfProtection,
@@ -566,12 +581,7 @@ router.put(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post(
-  "/:taskId/comments",
-  csrfProtection,
-  validate(schemas.addComment),
-  taskController.addComment
-);
+// Comment creation route is defined above with file upload support
 
 /**
  * @swagger

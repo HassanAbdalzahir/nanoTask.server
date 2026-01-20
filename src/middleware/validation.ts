@@ -106,6 +106,7 @@ export const schemas = {
       deadline: z.string().datetime().optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
       labels: z.array(z.string().uuid()).optional(),
+      projectId: z.string().uuid().optional(),
     }),
   }),
 
@@ -146,6 +147,9 @@ export const schemas = {
           "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
         ),
       role: z.enum(["CEO", "Manager", "Employee"]),
+      canCreateProjects: z.boolean().optional(),
+      canAssignTasks: z.boolean().optional(),
+      canViewAllAttendance: z.boolean().optional(),
       managerId: z.preprocess(
         (val) => {
           // Convert empty strings, null, or undefined to undefined
@@ -185,6 +189,48 @@ export const schemas = {
       sortOrder: z.enum(["asc", "desc"]).optional(),
       page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive()).optional(),
       limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().max(100)).optional(),
+    }),
+  }),
+
+  // Project schemas
+  createProject: z.object({
+    body: z.object({
+      name: z.string().min(1).max(200).trim(),
+      description: z.string().max(2000).trim().optional(),
+    }),
+  }),
+
+  updateProject: z.object({
+    body: z.object({
+      name: z.string().min(1).max(200).trim().optional(),
+      description: z.string().max(2000).trim().optional(),
+    }),
+    params: z.object({
+      projectId: z.string().uuid(),
+    }),
+  }),
+
+  // Attendance schemas
+  attendanceCheckIn: z.object({
+    body: z.object({
+      latitude: z.number().optional(),
+      longitude: z.number().optional(),
+      accuracy: z.number().optional(),
+      locationText: z.string().max(255).trim().optional(),
+    }),
+  }),
+
+  attendanceList: z.object({
+    query: z.object({
+      userId: z.string().uuid().optional(),
+      from: z.string().datetime().optional(),
+      to: z.string().datetime().optional(),
+      limit: z
+        .string()
+        .regex(/^\d+$/)
+        .transform(Number)
+        .pipe(z.number().int().positive().max(500))
+        .optional(),
     }),
   }),
 };

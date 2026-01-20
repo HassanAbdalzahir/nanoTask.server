@@ -12,9 +12,11 @@ import prisma from "./lib/prisma";
 import authRoutes from "./routes/auth.routes";
 import userRoutes from "./routes/user.routes";
 import taskRoutes from "./routes/task.routes";
+import projectRoutes from "./routes/project.routes";
 import announcementRoutes from "./routes/announcement.routes";
 import loginLogRoutes from "./routes/loginLog.routes";
 import statisticsRoutes from "./routes/statistics.routes";
+import attendanceRoutes from "./routes/attendance.routes";
 
 // Import middleware
 import { errorHandler, notFound } from "./middleware/errorHandler";
@@ -31,7 +33,12 @@ export class App {
 
   private initializeMiddlewares(): void {
     // Respect reverse proxy headers when configured
-    this.app.set("trust proxy", env.TRUST_PROXY);
+    // If `env.TRUST_PROXY` is empty use `false` to avoid permissive `true` which causes rate-limit validation errors
+    const trustProxyValue: string | boolean = env.TRUST_PROXY && env.TRUST_PROXY !== "" ? env.TRUST_PROXY : false;
+    this.app.set("trust proxy", trustProxyValue);
+
+    // Serve static files from the 'uploads' directory
+    this.app.use("/uploads", express.static(env.UPLOAD_DIR || "uploads"));
 
     // Security middleware
     this.app.use(helmet({
@@ -152,17 +159,21 @@ export class App {
     this.app.use("/api/v1/auth", authRoutes);
     this.app.use("/api/v1/users", userRoutes);
     this.app.use("/api/v1/tasks", taskRoutes);
+    this.app.use("/api/v1/projects", projectRoutes);
     this.app.use("/api/v1/announcements", announcementRoutes);
     this.app.use("/api/v1/login-logs", loginLogRoutes);
     this.app.use("/api/v1/statistics", statisticsRoutes);
+    this.app.use("/api/v1/attendance", attendanceRoutes);
 
     // Legacy API routes (redirect to v1)
     this.app.use("/api/auth", authRoutes);
     this.app.use("/api/users", userRoutes);
     this.app.use("/api/tasks", taskRoutes);
+    this.app.use("/api/projects", projectRoutes);
     this.app.use("/api/announcements", announcementRoutes);
     this.app.use("/api/login-logs", loginLogRoutes);
     this.app.use("/api/statistics", statisticsRoutes);
+    this.app.use("/api/attendance", attendanceRoutes);
 
     // API documentation endpoint
     this.app.get("/api", (_req, res) => {
@@ -175,9 +186,11 @@ export class App {
           auth: "/api/auth",
           users: "/api/users",
           tasks: "/api/tasks",
+          projects: "/api/projects",
           announcements: "/api/announcements",
           loginLogs: "/api/login-logs",
           statistics: "/api/statistics",
+          attendance: "/api/attendance",
         },
       });
     });
