@@ -4,6 +4,8 @@ import logger from "../utils/logger";
 export interface AppError extends Error {
   statusCode?: number;
   isOperational?: boolean;
+  code?: string;
+  email?: string;
 }
 
 export const createError = (
@@ -37,11 +39,29 @@ export const errorHandler = (
   // Don't leak error details in production
   const isDevelopment = process.env.NODE_ENV === "development";
 
-  res.status(statusCode).json({
+  // Build response object
+  const response: any = {
     success: false,
     message: isDevelopment ? message : "Something went wrong",
-    ...(isDevelopment && { stack: error.stack }),
-  });
+  };
+
+  // Add error code if present (e.g., EMAIL_NOT_VERIFIED)
+  if ((error as any).code) {
+    response.code = (error as any).code;
+    response.message = message; // Always include message for codes like EMAIL_NOT_VERIFIED
+  }
+
+  // Add email if present (for EMAIL_NOT_VERIFIED errors)
+  if ((error as any).email) {
+    response.email = (error as any).email;
+  }
+
+  // Add stack in development
+  if (isDevelopment && error.stack) {
+    response.stack = error.stack;
+  }
+
+  res.status(statusCode).json(response);
 };
 
 export const notFound = (

@@ -466,7 +466,23 @@ export class AuthService {
           success: false,
           failureReason: "Email not verified",
         });
-        throw createError("Email not verified. Please verify your email before logging in.", 403);
+        
+        // Auto-send verification code
+        logger.info(`Auto-sending verification code to unverified user: ${user.email}`);
+        try {
+          await this.sendVerificationCode(user.email);
+        } catch (err) {
+          logger.warn("Failed to auto-send verification code:", err);
+        }
+        
+        // Throw error with special code for frontend to handle
+        const error = createError(
+          "Email not verified. A verification code has been sent to your email.",
+          403
+        );
+        (error as any).code = "EMAIL_NOT_VERIFIED";
+        (error as any).email = user.email;
+        throw error;
       }
 
       // Reset failed attempts on successful login
