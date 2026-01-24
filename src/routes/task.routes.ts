@@ -6,7 +6,7 @@ import { validate, schemas } from "../middleware/validation";
 import { csrfProtection } from "../middleware/csrf";
 import multer from "multer";
 
-const router = Router();
+const router: Router = Router();
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -333,8 +333,14 @@ router.put(
 );
 
 // Attachments upload (multipart/form-data)
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-const uploadMultiple = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+const uploadMultiple = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 
 // Task creation with optional attachments
 router.post(
@@ -435,11 +441,7 @@ router.post(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.delete(
-  "/:taskId",
-  csrfProtection,
-  taskController.deleteTask
-);
+router.delete("/:taskId", csrfProtection, taskController.deleteTask);
 
 /**
  * @swagger
@@ -512,11 +514,7 @@ router.delete(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.put(
-  "/:taskId/status",
-  csrfProtection,
-  taskController.updateTaskStatus
-);
+router.put("/:taskId/status", csrfProtection, taskController.updateTaskStatus);
 
 /**
  * @swagger
@@ -625,10 +623,7 @@ router.put(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get(
-  "/status/:status",
-  taskController.getTasksByStatus
-);
+router.get("/status/:status", taskController.getTasksByStatus);
 
 /**
  * @swagger

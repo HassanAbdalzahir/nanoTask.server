@@ -3,7 +3,7 @@ import { loginLogController } from "../controllers/loginLog.controller";
 import { authenticateToken } from "../middleware/auth.middleware";
 import { apiLimiter } from "../middleware/rateLimiter";
 
-const router = Router();
+const router: Router = Router();
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -89,4 +89,3 @@ router.get("/online", loginLogController.getOnlineUsers);
 router.get("/users-status", loginLogController.getUsersWithStatus);
 
 export default router;
-

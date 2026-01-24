@@ -20,7 +20,12 @@ export interface CreateTaskData {
   priority?: TaskPriority;
   labels?: string[];
   projectId?: string;
-  attachments?: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }>;
+  attachments?: Array<{
+    buffer: Buffer;
+    originalName: string;
+    mimeType: string;
+    size: number;
+  }>;
 }
 
 export interface UpdateTaskData {
@@ -35,7 +40,12 @@ export interface UpdateTaskData {
 
 export interface AddCommentData {
   message: string;
-  attachments?: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }>;
+  attachments?: Array<{
+    buffer: Buffer;
+    originalName: string;
+    mimeType: string;
+    size: number;
+  }>;
 }
 
 export class TaskService {
@@ -199,9 +209,15 @@ export class TaskService {
               const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
               const key = `${prefix}/${safeName}`;
 
-              const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+              const fileUrl = await storageService.uploadBuffer(
+                file.buffer,
+                key,
+                file.mimeType
+              );
               if (!fileUrl) {
-                logger.error(`Failed to upload attachment: ${file.originalName}`);
+                logger.error(
+                  `Failed to upload attachment: ${file.originalName}`
+                );
                 continue;
               }
 
@@ -221,7 +237,10 @@ export class TaskService {
                 data: { taskId: task.id, fileId: fileRecord.id },
               });
             } catch (error) {
-              logger.error(`Error uploading attachment ${file.originalName}:`, error);
+              logger.error(
+                `Error uploading attachment ${file.originalName}:`,
+                error
+              );
             }
           }
         }
@@ -288,21 +307,19 @@ export class TaskService {
         throw createError("You do not have permission to assign tasks", 403);
       }
 
-      // Managers can assign tasks to their direct subordinates or themselves
+      // Managers can assign tasks to any user in their subtree (any descendant), or themselves
       if (creator.role === UserRole.MANAGER) {
         // Allow self-assignment
         if (data.assignedTo === createdBy) {
           // Self-assignment is allowed
         } else {
-          const isDirectSubordinate = await prisma.user.findFirst({
-            where: {
-              id: data.assignedTo,
-              managerId: createdBy,
-              workspaceId,
-            },
-          });
-
-          if (!isDirectSubordinate) {
+          // Check if the assignee is a descendant (in the manager's subtree)
+          const isDescendant = await this.isUserManagerOf(
+            data.assignedTo,
+            createdBy,
+            workspaceId
+          );
+          if (!isDescendant) {
             // Check if user has any subordinates - if not, allow self-assignment
             const subordinates = await prisma.user.findMany({
               where: {
@@ -322,7 +339,7 @@ export class TaskService {
               }
             } else {
               throw createError(
-                "You can only assign tasks to your direct subordinates or yourself",
+                "You can only assign tasks to users in your subtree (any subordinate, direct or indirect), or yourself",
                 403
               );
             }
@@ -333,10 +350,7 @@ export class TaskService {
       // Employees with canAssignTasks permission can only assign to themselves
       if (creator.role === UserRole.EMPLOYEE && creator.canAssignTasks) {
         if (data.assignedTo !== createdBy) {
-          throw createError(
-            "You can only assign tasks to yourself",
-            403
-          );
+          throw createError("You can only assign tasks to yourself", 403);
         }
       }
 
@@ -445,7 +459,11 @@ export class TaskService {
             const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
             const key = `${prefix}/${safeName}`;
 
-            const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+            const fileUrl = await storageService.uploadBuffer(
+              file.buffer,
+              key,
+              file.mimeType
+            );
             if (!fileUrl) {
               logger.error(`Failed to upload attachment: ${file.originalName}`);
               continue;
@@ -467,7 +485,10 @@ export class TaskService {
               data: { taskId: task.id, fileId: fileRecord.id },
             });
           } catch (error) {
-            logger.error(`Error uploading attachment ${file.originalName}:`, error);
+            logger.error(
+              `Error uploading attachment ${file.originalName}:`,
+              error
+            );
           }
         }
       }
@@ -845,11 +866,7 @@ export class TaskService {
       const hasAccess =
         task.assignedToId === userId ||
         task.createdById === userId ||
-        (await this.isUserManagerOf(
-          task.assignedToId,
-          userId,
-          workspaceId
-        ));
+        (await this.isUserManagerOf(task.assignedToId, userId, workspaceId));
 
       if (!hasAccess) {
         throw createError("Access denied to this task", 403);
@@ -900,11 +917,7 @@ export class TaskService {
       const canUpdate =
         task.assignedToId === userId ||
         task.createdById === userId ||
-        (await this.isUserManagerOf(
-          task.assignedToId,
-          userId,
-          workspaceId
-        ));
+        (await this.isUserManagerOf(task.assignedToId, userId, workspaceId));
 
       if (!canUpdate) {
         throw createError(
@@ -986,12 +999,7 @@ export class TaskService {
         }
 
         // Send manager notification if status changes
-        await notifyManagerOfStatusChange(
-          this.io,
-          updatedTask,
-          status,
-          userId
-        );
+        await notifyManagerOfStatusChange(this.io, updatedTask, status, userId);
       }
 
       // Send email notifications for ALL status changes
@@ -1013,7 +1021,10 @@ export class TaskService {
               }
             )
             .catch((error) => {
-              logger.error("Failed to send task status change email to creator:", error);
+              logger.error(
+                "Failed to send task status change email to creator:",
+                error
+              );
             });
         }
 
@@ -1034,7 +1045,10 @@ export class TaskService {
               }
             )
             .catch((error) => {
-              logger.error("Failed to send task status change email to assignee:", error);
+              logger.error(
+                "Failed to send task status change email to assignee:",
+                error
+              );
             });
         }
 
@@ -1069,7 +1083,10 @@ export class TaskService {
                 }
               )
               .catch((error) => {
-                logger.error("Failed to send task status change email to manager:", error);
+                logger.error(
+                  "Failed to send task status change email to manager:",
+                  error
+                );
               });
           }
         }
@@ -1168,7 +1185,9 @@ export class TaskService {
         ...(data.status && { status: data.status }),
         ...(data.priority && { priority: data.priority }),
         ...(data.deadline && { deadline: data.deadline }),
-        ...(data.assignedTo && { assignedTo: { connect: { id: data.assignedTo } } }),
+        ...(data.assignedTo && {
+          assignedTo: { connect: { id: data.assignedTo } },
+        }),
       };
 
       if (data.labels !== undefined) {
@@ -1284,11 +1303,7 @@ export class TaskService {
       const hasAccess =
         task.assignedToId === userId ||
         task.createdById === userId ||
-        (await this.isUserManagerOf(
-          task.assignedToId,
-          userId,
-          workspaceId
-        ));
+        (await this.isUserManagerOf(task.assignedToId, userId, workspaceId));
 
       if (!hasAccess) {
         throw createError("Access denied to this task", 403);
@@ -1324,9 +1339,15 @@ export class TaskService {
             const safeName = `${Date.now()}_${file.originalName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
             const key = `${prefix}/${safeName}`;
 
-            const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
+            const fileUrl = await storageService.uploadBuffer(
+              file.buffer,
+              key,
+              file.mimeType
+            );
             if (!fileUrl) {
-              logger.error(`Failed to upload comment attachment: ${file.originalName}`);
+              logger.error(
+                `Failed to upload comment attachment: ${file.originalName}`
+              );
               continue;
             }
 
@@ -1346,7 +1367,10 @@ export class TaskService {
               data: { commentId: comment.id, fileId: fileRecord.id },
             });
           } catch (error) {
-            logger.error(`Error uploading comment attachment ${file.originalName}:`, error);
+            logger.error(
+              `Error uploading comment attachment ${file.originalName}:`,
+              error
+            );
           }
         }
       }
@@ -1512,7 +1536,12 @@ export class TaskService {
 
   async addAttachment(
     taskId: string,
-    file: { buffer: Buffer; originalName: string; mimeType: string; size: number },
+    file: {
+      buffer: Buffer;
+      originalName: string;
+      mimeType: string;
+      size: number;
+    },
     uploadedBy: string,
     workspaceId: string
   ): Promise<any> {
@@ -1520,7 +1549,8 @@ export class TaskService {
       // Validate task exists and belongs to workspace
       const task = await prisma.task.findUnique({ where: { id: taskId } });
       if (!task) throw createError("Task not found", 404);
-      if (task.workspaceId !== workspaceId) throw createError("Task does not belong to your workspace", 403);
+      if (task.workspaceId !== workspaceId)
+        throw createError("Task does not belong to your workspace", 403);
 
       // Build S3 key: /nanotask/<workspaceId>/tasks/<YYYY>/<MM>/<timestamp>_<filename>
       const now = new Date();
@@ -1532,10 +1562,17 @@ export class TaskService {
 
       // Upload to S3
       const { storageService } = await import("./storage.service");
-      const fileUrl = await storageService.uploadBuffer(file.buffer, key, file.mimeType);
-      
+      const fileUrl = await storageService.uploadBuffer(
+        file.buffer,
+        key,
+        file.mimeType
+      );
+
       if (!fileUrl) {
-        throw createError("Failed to upload file to S3. Please check S3 configuration.", 500);
+        throw createError(
+          "Failed to upload file to S3. Please check S3 configuration.",
+          500
+        );
       }
 
       // Create File record
@@ -1552,7 +1589,9 @@ export class TaskService {
       });
 
       // Create attachment link
-      await prisma.taskAttachment.create({ data: { taskId, fileId: fileRecord.id } });
+      await prisma.taskAttachment.create({
+        data: { taskId, fileId: fileRecord.id },
+      });
 
       return fileRecord;
     } catch (error) {
@@ -1680,10 +1719,7 @@ export class TaskService {
     }
   }
 
-  async getOverdueTasks(
-    userId: string,
-    workspaceId: string
-  ): Promise<any[]> {
+  async getOverdueTasks(userId: string, workspaceId: string): Promise<any[]> {
     try {
       const currentUser = await prisma.user.findUnique({
         where: { id: userId },

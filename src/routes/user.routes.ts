@@ -8,7 +8,7 @@ import { apiLimiter } from "../middleware/rateLimiter";
 import { validate, schemas } from "../middleware/validation";
 import { csrfProtection } from "../middleware/csrf";
 
-const router = Router();
+const router: Router = Router();
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -312,11 +312,7 @@ router.get("/hierarchy", userController.getUserHierarchy);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.put(
-  "/:userId",
-  csrfProtection,
-  userController.updateUser
-);
+router.put("/:userId", csrfProtection, userController.updateUser);
 
 /**
  * @swagger
@@ -544,11 +540,7 @@ router.delete(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post(
-  "/change-password",
-  csrfProtection,
-  userController.changePassword
-);
+router.post("/change-password", csrfProtection, userController.changePassword);
 
 /**
  * @swagger

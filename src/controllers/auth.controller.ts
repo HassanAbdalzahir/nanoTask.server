@@ -3,6 +3,18 @@ import { authService, RegisterData, LoginData } from "../services/auth.service";
 import { asyncHandler } from "../middleware/errorHandler";
 import { env } from "../config/env";
 
+// Helper to create consistent cookie options depending on environment
+const makeCookieOpts = (maxAge: number) => ({
+  httpOnly: true,
+  secure: env.NODE_ENV === "production",
+  // In production we need SameSite=None and Secure to allow cross-site cookies from the frontend
+  // In development use 'lax' so cookies are sent on same-site and some cross-origin requests for debugging
+  sameSite:
+    env.NODE_ENV === "production" ? ("none" as const) : ("lax" as const),
+  maxAge,
+  path: "/",
+});
+
 export class AuthController {
   register = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
@@ -27,21 +39,17 @@ export class AuthController {
       });
 
       // Set httpOnly cookies for tokens
-      res.cookie("accessToken", result.accessToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000, // 15 minutes
-        path: "/",
-      });
+      res.cookie(
+        "accessToken",
+        result.accessToken,
+        makeCookieOpts(15 * 60 * 1000)
+      );
 
-      res.cookie("refreshToken", result.refreshToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: "/",
-      });
+      res.cookie(
+        "refreshToken",
+        result.refreshToken,
+        makeCookieOpts(7 * 24 * 60 * 60 * 1000)
+      );
 
       res.status(201).json({
         success: true,
@@ -60,34 +68,30 @@ export class AuthController {
   login = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       const { email, password }: LoginData = req.body;
-      
+
       // Extract IP address and user agent for logging
       const ipAddress = req.ip || req.socket.remoteAddress || undefined;
       const userAgent = req.get("user-agent") || undefined;
 
-      const result = await authService.login({ 
-        email, 
+      const result = await authService.login({
+        email,
         password,
         ipAddress,
         userAgent,
       });
 
       // Set httpOnly cookies for tokens
-      res.cookie("accessToken", result.accessToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000, // 15 minutes
-        path: "/",
-      });
+      res.cookie(
+        "accessToken",
+        result.accessToken,
+        makeCookieOpts(15 * 60 * 1000)
+      );
 
-      res.cookie("refreshToken", result.refreshToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: "/",
-      });
+      res.cookie(
+        "refreshToken",
+        result.refreshToken,
+        makeCookieOpts(7 * 24 * 60 * 60 * 1000)
+      );
 
       res.status(200).json({
         success: true,
@@ -146,8 +150,7 @@ export class AuthController {
   refreshToken = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       // Get refresh token from cookie or body
-      const refreshToken =
-        req.cookies.refreshToken || req.body.refreshToken;
+      const refreshToken = req.cookies.refreshToken || req.body.refreshToken;
 
       if (!refreshToken) {
         res.status(400).json({
@@ -160,21 +163,16 @@ export class AuthController {
       const result = await authService.refreshAccessToken(refreshToken);
 
       // Set new httpOnly cookies
-      res.cookie("accessToken", result.accessToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000, // 15 minutes
-        path: "/",
-      });
-
-      res.cookie("refreshToken", result.refreshToken, {
-        httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: "/",
-      });
+      res.cookie(
+        "accessToken",
+        result.accessToken,
+        makeCookieOpts(15 * 60 * 1000)
+      );
+      res.cookie(
+        "refreshToken",
+        result.refreshToken,
+        makeCookieOpts(7 * 24 * 60 * 60 * 1000)
+      );
 
       res.status(200).json({
         success: true,
@@ -197,9 +195,16 @@ export class AuthController {
 
       const ok = await authService.sendVerificationCode(email);
       if (ok) {
-        res.status(200).json({ success: true, message: "Verification code sent" });
+        res
+          .status(200)
+          .json({ success: true, message: "Verification code sent" });
       } else {
-        res.status(500).json({ success: false, message: "Failed to send verification code" });
+        res
+          .status(500)
+          .json({
+            success: false,
+            message: "Failed to send verification code",
+          });
       }
     }
   );
@@ -208,7 +213,9 @@ export class AuthController {
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       const { email, code } = req.body as { email?: string; code?: string };
       if (!email || !code) {
-        res.status(400).json({ success: false, message: "Email and code are required" });
+        res
+          .status(400)
+          .json({ success: false, message: "Email and code are required" });
         return;
       }
 
@@ -217,27 +224,23 @@ export class AuthController {
       // Auto-login: generate tokens and set cookies
 
       // Fetch user record
-      const userRecord = await (await import("../lib/prisma")).default.user.findFirst({ where: { email } });
+      const userRecord = await (
+        await import("../lib/prisma")
+      ).default.user.findFirst({ where: { email } });
 
       if (userRecord) {
         const accessToken = authService.generateAccessToken(userRecord as any);
-        const refreshToken = await authService.generateRefreshToken(userRecord.id);
+        const refreshToken = await authService.generateRefreshToken(
+          userRecord.id
+        );
 
-        res.cookie("accessToken", accessToken, {
-          httpOnly: true,
-          secure: env.NODE_ENV === "production",
-          sameSite: "strict",
-          maxAge: 15 * 60 * 1000, // 15 minutes
-          path: "/",
-        });
+        res.cookie("accessToken", accessToken, makeCookieOpts(15 * 60 * 1000));
 
-        res.cookie("refreshToken", refreshToken, {
-          httpOnly: true,
-          secure: env.NODE_ENV === "production",
-          sameSite: "strict",
-          maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-          path: "/",
-        });
+        res.cookie(
+          "refreshToken",
+          refreshToken,
+          makeCookieOpts(7 * 24 * 60 * 60 * 1000)
+        );
 
         res.status(200).json({
           success: true,
@@ -251,7 +254,9 @@ export class AuthController {
         return;
       }
 
-      res.status(200).json({ success: true, message: "Email verified successfully" });
+      res
+        .status(200)
+        .json({ success: true, message: "Email verified successfully" });
     }
   );
 }

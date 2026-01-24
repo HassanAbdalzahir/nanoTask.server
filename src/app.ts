@@ -17,6 +17,7 @@ import announcementRoutes from "./routes/announcement.routes";
 import loginLogRoutes from "./routes/loginLog.routes";
 import statisticsRoutes from "./routes/statistics.routes";
 import attendanceRoutes from "./routes/attendance.routes";
+import formRoutes from "./routes/form.routes";
 
 // Import middleware
 import { errorHandler, notFound } from "./middleware/errorHandler";
@@ -34,23 +35,26 @@ export class App {
   private initializeMiddlewares(): void {
     // Respect reverse proxy headers when configured
     // If `env.TRUST_PROXY` is empty use `false` to avoid permissive `true` which causes rate-limit validation errors
-    const trustProxyValue: string | boolean = env.TRUST_PROXY && env.TRUST_PROXY !== "" ? env.TRUST_PROXY : false;
+    const trustProxyValue: string | boolean =
+      env.TRUST_PROXY && env.TRUST_PROXY !== "" ? env.TRUST_PROXY : false;
     this.app.set("trust proxy", trustProxyValue);
 
     // Serve static files from the 'uploads' directory
     this.app.use("/uploads", express.static(env.UPLOAD_DIR || "uploads"));
 
     // Security middleware
-    this.app.use(helmet({
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          scriptSrc: ["'self'"],
-          imgSrc: ["'self'", "data:", "https:"],
+    this.app.use(
+      helmet({
+        contentSecurityPolicy: {
+          directives: {
+            defaultSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            scriptSrc: ["'self'"],
+            imgSrc: ["'self'", "data:", "https:"],
+          },
         },
-      },
-    }));
+      })
+    );
 
     // CORS configuration
     this.app.use(
@@ -60,7 +64,7 @@ export class App {
           if (!origin) {
             return callback(null, true);
           }
-          
+
           const allowedOrigins = [
             env.CLIENT_URL,
             env.APP_URL,
@@ -69,7 +73,7 @@ export class App {
             "https://nanotask.tech",
             "https://www.nanotask.tech",
           ].filter(Boolean);
-          
+
           if (allowedOrigins.includes(origin)) {
             callback(null, true);
           } else {
@@ -81,13 +85,18 @@ export class App {
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token", "Accept"],
+        allowedHeaders: [
+          "Content-Type",
+          "Authorization",
+          "X-CSRF-Token",
+          "Accept",
+        ],
         exposedHeaders: ["X-CSRF-Token"],
         preflightContinue: false,
         optionsSuccessStatus: 204,
       })
     );
-    
+
     // Explicitly handle OPTIONS requests for all routes (fallback if CORS middleware doesn't catch it)
     this.app.options("*", (req, res) => {
       const origin = req.headers.origin;
@@ -99,7 +108,7 @@ export class App {
         "https://nanotask.tech",
         "https://www.nanotask.tech",
       ].filter(Boolean);
-      
+
       if (origin && allowedOrigins.includes(origin)) {
         res.header("Access-Control-Allow-Origin", origin);
       } else if (origin) {
@@ -107,9 +116,15 @@ export class App {
       } else {
         res.header("Access-Control-Allow-Origin", env.CLIENT_URL);
       }
-      
-      res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
-      res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, Accept");
+
+      res.header(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PUT, DELETE, PATCH, OPTIONS"
+      );
+      res.header(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, X-CSRF-Token, Accept"
+      );
       res.header("Access-Control-Allow-Credentials", "true");
       res.header("Access-Control-Max-Age", "86400"); // 24 hours
       res.sendStatus(204);
@@ -138,7 +153,9 @@ export class App {
     this.app.use((req, _res, next) => {
       const origin = req.headers.origin as string | undefined;
       if (origin) {
-        logger.info(`Incoming request origin: ${origin}, method: ${req.method}, path: ${req.path}`);
+        logger.info(
+          `Incoming request origin: ${origin}, method: ${req.method}, path: ${req.path}`
+        );
       }
       next();
     });
@@ -164,6 +181,7 @@ export class App {
     this.app.use("/api/v1/login-logs", loginLogRoutes);
     this.app.use("/api/v1/statistics", statisticsRoutes);
     this.app.use("/api/v1/attendance", attendanceRoutes);
+    this.app.use("/api/v1/forms", formRoutes);
 
     // Legacy API routes (redirect to v1)
     this.app.use("/api/auth", authRoutes);
@@ -174,6 +192,7 @@ export class App {
     this.app.use("/api/login-logs", loginLogRoutes);
     this.app.use("/api/statistics", statisticsRoutes);
     this.app.use("/api/attendance", attendanceRoutes);
+    this.app.use("/api/forms", formRoutes);
 
     // API documentation endpoint
     this.app.get("/api", (_req, res) => {
@@ -208,7 +227,7 @@ export class App {
     try {
       await prisma.$connect();
       logger.info("Connected to PostgreSQL database successfully");
-      
+
       // Test the connection
       await prisma.$queryRaw`SELECT 1`;
       logger.info("Database connection verified");

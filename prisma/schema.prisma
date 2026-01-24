@@ -32,6 +32,9 @@ model Workspace {
   chatMessages ChatMessage[] @relation("ChatMessages")
   announcements Announcement[] @relation("Announcements")
 
+  // Forms/Reports
+  forms         Form[]
+
   @@index([isActive])
   @@index([name])
   @@map("workspaces")
@@ -75,6 +78,12 @@ model User {
   attendanceRecords   Attendance[]
   createdAnnouncements Announcement[] @relation("AnnouncementCreator")
   announcementViewers AnnouncementViewer[]
+
+  // Forms/Reports
+  createdForms      Form[]        @relation("UserCreatedForms")
+  formRecipients    FormRecipient[]
+  formResponses     FormResponse[] @relation("UserFormResponses")
+  uploadedFormAttachments FormAttachment[] @relation("UserUploadedFormAttachments")
 
   @@unique([email, workspaceId], name: "unique_email_per_workspace")
   @@index([workspaceId])
@@ -229,6 +238,9 @@ model File {
   uploadedBy  User              @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   attachments TaskAttachment[]
   commentAttachments CommentAttachment[]
+
+  // Form attachments
+  formAttachments FormAttachment[]
 
   @@index([workspaceId])
   @@index([uploadedById])
@@ -404,4 +416,109 @@ model CommentAttachment {
   @@index([commentId])
   @@index([fileId])
   @@map("comment_attachments")
+}
+
+// Form/Report model
+model Form {
+  id            String   @id @default(uuid())
+  title         String   @db.VarChar(200)
+  description   String?  @db.Text
+  content       String?  @db.Text
+  questions     Json?
+  workspaceId   String   @map("workspace_id")
+  createdById   String   @map("created_by_id")
+  scheduleType  FormScheduleType @default(ONCE) @map("schedule_type")
+  scheduleDate  DateTime? @map("schedule_date") // For ONCE or specific date
+  scheduleDayOfWeek Int?  @map("schedule_day_of_week") // For weekly (0=Sunday)
+  scheduleDayOfMonth Int? @map("schedule_day_of_month") // For monthly (1-31)
+  scheduleTime  String?  @db.VarChar(10) @map("schedule_time") // e.g., '09:00'
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy     User      @relation("UserCreatedForms", fields: [createdById], references: [id], onDelete: Restrict)
+  recipients    FormRecipient[]
+  attachments   FormAttachment[]
+  responses     FormResponse[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+  @@index([isActive])
+  @@index([scheduleType])
+  @@index([createdAt(sort: Desc)])
+  @@map("forms")
+}
+
+// Enum for scheduling type
+enum FormScheduleType {
+  ONCE
+  DAILY
+  WEEKLY
+  MONTHLY
+  SPECIFIC_DATE
+}
+
+// Form-User junction table (recipients)
+model FormRecipient {
+  id        String   @id @default(uuid())
+  formId    String   @map("form_id")
+  userId    String   @map("user_id")
+  sent      Boolean  @default(false)
+  sentAt    DateTime?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  form      Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  responses FormResponse[]
+
+  @@unique([formId, userId])
+  @@index([formId])
+  @@index([userId])
+  @@map("form_recipients")
+}
+
+// Form response model
+model FormResponse {
+  id            String   @id @default(uuid())
+  formId        String   @map("form_id")
+  recipientId   String   @map("recipient_id")
+  responderId   String   @map("responder_id")
+  response      String?  @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  form          Form         @relation(fields: [formId], references: [id], onDelete: Cascade)
+  recipient     FormRecipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  responder     User         @relation("UserFormResponses", fields: [responderId], references: [id], onDelete: Cascade)
+  attachments   FormAttachment[]
+
+  @@index([formId])
+  @@index([recipientId])
+  @@index([responderId])
+  @@map("form_responses")
+}
+
+// Form attachment model (for both form and response attachments)
+model FormAttachment {
+  id          String   @id @default(uuid())
+  formId      String?  @map("form_id")
+  responseId  String?  @map("response_id")
+  fileId      String   @map("file_id")
+  uploadedById String  @map("uploaded_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  form        Form?         @relation(fields: [formId], references: [id], onDelete: Cascade)
+  response    FormResponse? @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  file        File          @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  uploadedBy  User          @relation("UserUploadedFormAttachments", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([formId])
+  @@index([responseId])
+  @@index([fileId])
+  @@map("form_attachments")
 }

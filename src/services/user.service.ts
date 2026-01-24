@@ -18,8 +18,8 @@ export class UserService {
     try {
       const subordinates = await prisma.user.findMany({
         where: {
-        managerId: userId,
-        workspaceId: workspaceId,
+          managerId: userId,
+          workspaceId: workspaceId,
         },
         select: {
           id: true,
@@ -56,8 +56,8 @@ export class UserService {
       ): Promise<any[]> => {
         const directSubordinates = await prisma.user.findMany({
           where: {
-          managerId,
-          workspaceId: workspaceId,
+            managerId,
+            workspaceId: workspaceId,
           },
           select: {
             id: true,
@@ -249,7 +249,10 @@ export class UserService {
       }
 
       // CEOs can create any role, Managers can only create Employees
-      if (creator.role === UserRole.MANAGER && userData.role !== UserRole.EMPLOYEE) {
+      if (
+        creator.role === UserRole.MANAGER &&
+        userData.role !== UserRole.EMPLOYEE
+      ) {
         throw createError("Managers can only create Employee accounts", 403);
       }
 
@@ -274,9 +277,8 @@ export class UserService {
             workspaceId
           );
           const canAssignToManager =
-            creatorSubordinates.some(
-              (sub) => sub.id === userData.managerId
-            ) || userData.managerId === createdBy;
+            creatorSubordinates.some((sub) => sub.id === userData.managerId) ||
+            userData.managerId === createdBy;
 
           if (!canAssignToManager) {
             throw createError(
@@ -303,7 +305,9 @@ export class UserService {
           canAssignTasks: userData.canAssignTasks || false,
           // Only CEO can grant view-all-attendance permission
           canViewAllAttendance:
-            creator.role === UserRole.CEO ? userData.canViewAllAttendance || false : false,
+            creator.role === UserRole.CEO
+              ? userData.canViewAllAttendance || false
+              : false,
           requiresPasswordChange: true,
         },
         select: {
@@ -362,9 +366,27 @@ export class UserService {
         throw createError("User does not belong to this workspace", 403);
       }
 
+      // Ensure role is a valid UserRole enum if present
+      let updateDataFixed = { ...updateData };
+      if (updateDataFixed.role && typeof updateDataFixed.role === "string") {
+        // Convert to enum value if needed
+        if (
+          Object.values(UserRole).includes(updateDataFixed.role as UserRole)
+        ) {
+          updateDataFixed.role = updateDataFixed.role as UserRole;
+        } else if (updateDataFixed.role) {
+          // Try to match case-insensitively
+          const found = Object.values(UserRole).find(
+            (r) =>
+              updateDataFixed.role &&
+              r.toLowerCase() === updateDataFixed.role.toLowerCase()
+          );
+          if (found) updateDataFixed.role = found;
+        }
+      }
       const user = await prisma.user.update({
         where: { id: userId },
-        data: updateData,
+        data: updateDataFixed,
         select: {
           id: true,
           name: true,
@@ -375,6 +397,14 @@ export class UserService {
           requiresPasswordChange: true,
           createdAt: true,
           updatedAt: true,
+          manager: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+            },
+          },
         },
       });
 
@@ -411,8 +441,8 @@ export class UserService {
       // Check if user has subordinates
       const hasSubordinates = await prisma.user.findFirst({
         where: {
-        managerId: userId,
-        workspaceId,
+          managerId: userId,
+          workspaceId,
         },
       });
 
@@ -426,11 +456,8 @@ export class UserService {
       // Check if user has assigned tasks
       const hasTasks = await prisma.task.findFirst({
         where: {
-        workspaceId,
-          OR: [
-            { assignedToId: userId },
-            { createdById: userId },
-          ],
+          workspaceId,
+          OR: [{ assignedToId: userId }, { createdById: userId }],
         },
       });
 

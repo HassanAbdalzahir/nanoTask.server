@@ -5,6 +5,7 @@ import { setupTaskSockets } from "./sockets/task.socket";
 import App from "./app";
 import logger from "./utils/logger";
 import { taskService } from "./services/task.service";
+import "./services/formScheduler"; // Start form scheduling logic
 
 class Server {
   private app: App;

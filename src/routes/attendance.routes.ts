@@ -5,7 +5,7 @@ import { csrfProtection } from "../middleware/csrf";
 import { validate, schemas } from "../middleware/validation";
 import { attendanceController } from "../controllers/attendance.controller";
 
-const router = Router();
+const router: Router = Router();
 
 router.use(authenticateToken);
 router.use(apiLimiter);
@@ -20,5 +20,3 @@ router.post(
 router.get("/", validate(schemas.attendanceList), attendanceController.list);
 
 export default router;
-
-

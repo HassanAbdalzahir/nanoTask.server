@@ -7,6 +7,7 @@ import { UserRole } from "@prisma/client";
 
 // Extend Express Request interface to include user
 declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       user?: {
@@ -39,11 +40,26 @@ export const authenticateToken = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    // Try to get token from cookie first (preferred), then from header
+    // Try to get token from cookie (unsigned), signed cookie, then from header
+    const cookieToken = req.cookies?.accessToken;
+    const signedCookieToken = (req as any).signedCookies?.accessToken;
+    const headerToken =
+      req.headers.authorization && req.headers.authorization.split(" ")[1]; // Bearer TOKEN
+
     let token: string | undefined =
-      req.cookies?.accessToken ||
-      (req.headers.authorization &&
-        req.headers.authorization.split(" ")[1]); // Bearer TOKEN
+      cookieToken || signedCookieToken || headerToken;
+
+    // Log token presence/length (masked) for debugging auth issues — do NOT log full token
+    try {
+      const preview = token
+        ? `${String(token).slice(0, 8)}...(${String(token).length} chars)`
+        : "none";
+      logger.info(
+        `Auth attempt - cookie:${!!cookieToken} signedCookie:${!!signedCookieToken} header:${!!headerToken} tokenPreview:${preview}`
+      );
+    } catch {
+      // ignore logging errors
+    }
 
     if (!token) {
       res.status(401).json({
@@ -125,7 +141,10 @@ export const requireRole = (roles: UserRole[]) => {
   };
 };
 
-export const requireManagerOrHigher = requireRole([UserRole.CEO, UserRole.MANAGER]);
+export const requireManagerOrHigher = requireRole([
+  UserRole.CEO,
+  UserRole.MANAGER,
+]);
 export const requireCEO = requireRole([UserRole.CEO]);
 export const requireManager = requireRole([UserRole.MANAGER]);
 export const requireEmployee = requireRole([UserRole.EMPLOYEE]);

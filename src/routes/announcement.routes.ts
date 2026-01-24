@@ -1,17 +1,17 @@
 import { Router } from "express";
 import { announcementController } from "../controllers/announcement.controller";
 import multer from "multer";
-import {
-  authenticateToken,
-  requireRole,
-} from "../middleware/auth.middleware";
+import { authenticateToken, requireRole } from "../middleware/auth.middleware";
 import { apiLimiter } from "../middleware/rateLimiter";
 import { csrfProtection } from "../middleware/csrf";
 import { UserRole } from "@prisma/client";
 
-const router = Router();
+const router: Router = Router();
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -216,4 +216,3 @@ router.delete(
 );
 
 export default router;
-

@@ -5,7 +5,7 @@ import { apiLimiter } from "../middleware/rateLimiter";
 import { validate, schemas } from "../middleware/validation";
 import { csrfProtection } from "../middleware/csrf";
 
-const router = Router();
+const router: Router = Router();
 
 // All routes require authentication and rate limiting
 router.use(authenticateToken);
@@ -148,4 +148,3 @@ router.put(
 router.delete("/:projectId", csrfProtection, projectController.deleteProject);
 
 export default router;
-

@@ -2,7 +2,7 @@ import express from "express";
 import { statisticsController } from "../controllers/statistics.controller";
 import { authenticateToken } from "../middleware/auth.middleware";
 
-const router = express.Router();
+const router: express.Router = express.Router();
 
 // All routes require authentication
 router.use(authenticateToken);
@@ -68,4 +68,3 @@ router.get("/dashboard", statisticsController.getDashboardStatistics);
 router.get("/user/:userId", statisticsController.getUserStatistics);
 
 export default router;
-

@@ -8,7 +8,7 @@ import { workspaceService } from "../services/workspace.service";
 import { asyncHandler } from "../middleware/errorHandler";
 import logger from "../utils/logger";
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * @swagger
@@ -204,11 +204,7 @@ router.post(
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post(
-  "/refresh-token",
-  refreshLimiter,
-  authController.refreshToken
-);
+router.post("/refresh-token", refreshLimiter, authController.refreshToken);
 
 /**
  * @swagger
@@ -277,11 +273,7 @@ router.post(
   authController.verifyEmail
 );
 
-router.post(
-  "/logout",
-  authenticateToken,
-  authController.logout
-);
+router.post("/logout", authenticateToken, authController.logout);
 
 /**
  * @swagger

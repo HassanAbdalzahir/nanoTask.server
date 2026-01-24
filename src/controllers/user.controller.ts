@@ -15,7 +15,16 @@ export class UserController {
       }
 
       const currentUser = req.user!;
-      const { name, email, password, role, managerId, canCreateProjects, canAssignTasks, canViewAllAttendance } = req.body;
+      const {
+        name,
+        email,
+        password,
+        role,
+        managerId,
+        canCreateProjects,
+        canAssignTasks,
+        canViewAllAttendance,
+      } = req.body;
 
       // Validate required fields
       if (!name || !email || !password || !role) {
@@ -36,7 +45,7 @@ export class UserController {
         employee: UserRole.EMPLOYEE,
       };
 
-      const userRole = roleMap[role] || role as UserRole;
+      const userRole = roleMap[role] || (role as UserRole);
 
       // Only CEO and Managers can create users
       if (currentUser.role === UserRole.EMPLOYEE) {
@@ -48,7 +57,10 @@ export class UserController {
       }
 
       // Managers can only create Employees
-      if (currentUser.role === UserRole.MANAGER && userRole !== UserRole.EMPLOYEE) {
+      if (
+        currentUser.role === UserRole.MANAGER &&
+        userRole !== UserRole.EMPLOYEE
+      ) {
         res.status(403).json({
           success: false,
           message: "Managers can only create Employee accounts",
@@ -57,15 +69,17 @@ export class UserController {
       }
 
       const newUser = await userService.createUser(
-        { 
-          name, 
-          email, 
-          password, 
-          role: userRole, 
+        {
+          name,
+          email,
+          password,
+          role: userRole,
           managerId,
-          canCreateProjects: canCreateProjects === true || canCreateProjects === "true",
+          canCreateProjects:
+            canCreateProjects === true || canCreateProjects === "true",
           canAssignTasks: canAssignTasks === true || canAssignTasks === "true",
-          canViewAllAttendance: canViewAllAttendance === true || canViewAllAttendance === "true",
+          canViewAllAttendance:
+            canViewAllAttendance === true || canViewAllAttendance === "true",
         },
         currentUser.workspaceId,
         currentUser.id
@@ -176,9 +190,7 @@ export class UserController {
           user.id,
           user.workspaceId
         );
-        const isSubordinate = allSubordinates.some(
-          (sub) => sub.id === userId
-        );
+        const isSubordinate = allSubordinates.some((sub) => sub.id === userId);
 
         if (!isSubordinate) {
           res.status(403).json({
@@ -280,31 +292,89 @@ export class UserController {
 
       const user = req.user!;
 
-      // Users can only update their own profile
-      if (userId !== user.id) {
-        res.status(403).json({
-          success: false,
-          message: "You can only update your own profile",
+      // CEO can update any user
+      if (user.role === UserRole.CEO) {
+        const updatedUser = await userService.updateUser(
+          userId,
+          updateData,
+          user.workspaceId
+        );
+        res.status(200).json({
+          success: true,
+          message: "User updated successfully",
+          data: { user: updatedUser },
         });
         return;
       }
 
-      // Prevent role and manager updates through this endpoint
-      delete updateData.role;
-      delete updateData.managerId;
+      // Managers can only update users in their subtree (direct or indirect subordinates)
+      if (user.role === UserRole.MANAGER) {
+        // Prevent managers from editing themselves or other managers/CEOs not under them
+        if (userId === user.id) {
+          res.status(403).json({
+            success: false,
+            message:
+              "Managers cannot update their own profile through this endpoint.",
+          });
+          return;
+        }
 
-      const updatedUser = await userService.updateUser(
-        userId,
-        updateData,
-        user.workspaceId
-      );
+        // Get all subordinates (direct and indirect)
+        const allSubordinates = await userService.getAllSubordinates(
+          user.id,
+          user.workspaceId
+        );
+        const subordinateIds = allSubordinates.map((sub) => sub.id);
+        if (!subordinateIds.includes(userId)) {
+          res.status(403).json({
+            success: false,
+            message:
+              "You can only update users under your management hierarchy.",
+          });
+          return;
+        }
 
-      res.status(200).json({
-        success: true,
-        message: "User updated successfully",
-        data: {
-          user: updatedUser,
-        },
+        // Managers cannot promote to CEO or assign to a manager outside their subtree
+        if (updateData.role && updateData.role.toUpperCase() === "CEO") {
+          res.status(403).json({
+            success: false,
+            message: "Managers cannot promote users to CEO.",
+          });
+          return;
+        }
+
+        // If changing managerId, ensure new manager is in the manager's subtree or is the manager themselves
+        if (updateData.managerId) {
+          if (
+            updateData.managerId !== user.id &&
+            !subordinateIds.includes(updateData.managerId)
+          ) {
+            res.status(403).json({
+              success: false,
+              message:
+                "Managers can only reassign users to themselves or to managers under their hierarchy.",
+            });
+            return;
+          }
+        }
+
+        const updatedUser = await userService.updateUser(
+          userId,
+          updateData,
+          user.workspaceId
+        );
+        res.status(200).json({
+          success: true,
+          message: "User updated successfully",
+          data: { user: updatedUser },
+        });
+        return;
+      }
+
+      // Employees cannot update other users
+      res.status(403).json({
+        success: false,
+        message: "You do not have permission to update this user.",
       });
     }
   );
@@ -383,7 +453,7 @@ export class UserController {
         employee: UserRole.EMPLOYEE,
       };
 
-      const userRole = roleMap[role] || role as UserRole;
+      const userRole = roleMap[role] || (role as UserRole);
 
       const users = await userService.getUsersByRole(
         userRole,
