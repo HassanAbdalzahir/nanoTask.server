@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import { authController } from "../controllers/auth.controller";
 import { authenticateToken } from "../middleware/auth.middleware";
-import { authLimiter, refreshLimiter } from "../middleware/rateLimiter";
+import { refreshLimiter } from "../middleware/rateLimiter";
 import { validate, schemas } from "../middleware/validation";
 import { generateCsrfToken, csrfProtection } from "../middleware/csrf";
 import { workspaceService } from "../services/workspace.service";
@@ -83,7 +83,6 @@ const router: Router = Router();
 router.post(
   "/register",
   generateCsrfToken,
-  authLimiter,
   csrfProtection,
   validate(schemas.register),
   authController.register
@@ -151,7 +150,6 @@ router.post(
 router.post(
   "/login",
   generateCsrfToken,
-  authLimiter,
   csrfProtection,
   validate(schemas.login),
   authController.login
@@ -232,7 +230,6 @@ router.post("/refresh-token", refreshLimiter, authController.refreshToken);
 router.post(
   "/send-verification",
   generateCsrfToken,
-  authLimiter,
   csrfProtection,
   validate(schemas.sendVerification),
   authController.sendVerification
@@ -267,7 +264,6 @@ router.post(
 router.post(
   "/verify-email",
   generateCsrfToken,
-  authLimiter,
   csrfProtection,
   validate(schemas.verifyEmail),
   authController.verifyEmail
@@ -276,7 +272,6 @@ router.post(
 router.post(
   "/skip-verification",
   generateCsrfToken,
-  authLimiter,
   csrfProtection,
   validate(schemas.skipVerification),
   authController.skipVerification
