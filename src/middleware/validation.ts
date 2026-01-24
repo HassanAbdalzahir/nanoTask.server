@@ -67,10 +67,7 @@ export const schemas = {
           }
           return val;
         },
-        z.union([
-          z.string().uuid(),
-          z.undefined(),
-        ]).optional()
+        z.union([z.string().uuid(), z.undefined()]).optional()
       ),
       workspaceName: z.string().min(1).max(100).trim().optional(),
       workspaceDescription: z.string().max(500).trim().optional(),
@@ -82,6 +79,10 @@ export const schemas = {
       email: z.string().email().toLowerCase().trim(),
       password: z.string().min(1),
     }),
+  }),
+
+  skipVerification: z.object({
+    email: z.string().email("Invalid email address"),
   }),
 
   verifyEmail: z.object({
@@ -114,7 +115,9 @@ export const schemas = {
     body: z.object({
       title: z.string().min(1).max(200).trim().optional(),
       description: z.string().min(1).max(2000).trim().optional(),
-      status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+      status: z
+        .enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
+        .optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
       assignedTo: z.string().uuid().optional(),
       deadline: z.string().datetime().optional(),
@@ -168,10 +171,7 @@ export const schemas = {
           }
           return val;
         },
-        z.union([
-          z.string().uuid(),
-          z.undefined(),
-        ]).optional()
+        z.union([z.string().uuid(), z.undefined()]).optional()
       ),
     }),
   }),
@@ -180,15 +180,29 @@ export const schemas = {
   searchTasks: z.object({
     query: z.object({
       search: z.string().max(200).optional(),
-      status: z.enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]).optional(),
+      status: z
+        .enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
+        .optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
       assignedTo: z.string().uuid().optional(),
       createdBy: z.string().uuid().optional(),
       labelId: z.string().uuid().optional(),
-      sortBy: z.enum(["createdAt", "updatedAt", "deadline", "priority", "status"]).optional(),
+      sortBy: z
+        .enum(["createdAt", "updatedAt", "deadline", "priority", "status"])
+        .optional(),
       sortOrder: z.enum(["asc", "desc"]).optional(),
-      page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive()).optional(),
-      limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().max(100)).optional(),
+      page: z
+        .string()
+        .regex(/^\d+$/)
+        .transform(Number)
+        .pipe(z.number().int().positive())
+        .optional(),
+      limit: z
+        .string()
+        .regex(/^\d+$/)
+        .transform(Number)
+        .pipe(z.number().int().positive().max(100))
+        .optional(),
     }),
   }),
 
@@ -236,4 +250,3 @@ export const schemas = {
 };
 
 export default validate;
-

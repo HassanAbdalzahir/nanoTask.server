@@ -199,12 +199,10 @@ export class AuthController {
           .status(200)
           .json({ success: true, message: "Verification code sent" });
       } else {
-        res
-          .status(500)
-          .json({
-            success: false,
-            message: "Failed to send verification code",
-          });
+        res.status(500).json({
+          success: false,
+          message: "Failed to send verification code",
+        });
       }
     }
   );
@@ -257,6 +255,54 @@ export class AuthController {
       res
         .status(200)
         .json({ success: true, message: "Email verified successfully" });
+    }
+  );
+
+  skipVerification = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { email } = req.body as { email?: string };
+      if (!email) {
+        res.status(400).json({ success: false, message: "Email is required" });
+        return;
+      }
+
+      await authService.skipVerification(email);
+
+      // Auto-login: generate tokens and set cookies
+      const userRecord = await (
+        await import("../lib/prisma")
+      ).default.user.findFirst({ where: { email } });
+
+      if (userRecord) {
+        const accessToken = authService.generateAccessToken(userRecord as any);
+        const refreshToken = await authService.generateRefreshToken(
+          userRecord.id
+        );
+
+        res.cookie("accessToken", accessToken, makeCookieOpts(15 * 60 * 1000));
+
+        res.cookie(
+          "refreshToken",
+          refreshToken,
+          makeCookieOpts(7 * 24 * 60 * 60 * 1000)
+        );
+
+        res.status(200).json({
+          success: true,
+          message:
+            "Verification skipped for 15 days. You can access your account now.",
+          data: {
+            user: { ...userRecord, password: undefined },
+            accessToken,
+            refreshToken,
+          },
+        });
+        return;
+      }
+
+      res
+        .status(200)
+        .json({ success: true, message: "Verification skipped for 15 days" });
     }
   );
 }

@@ -273,6 +273,15 @@ router.post(
   authController.verifyEmail
 );
 
+router.post(
+  "/skip-verification",
+  generateCsrfToken,
+  authLimiter,
+  csrfProtection,
+  validate(schemas.skipVerification),
+  authController.skipVerification
+);
+
 router.post("/logout", authenticateToken, authController.logout);
 
 /**

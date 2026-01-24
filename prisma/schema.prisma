@@ -48,6 +48,7 @@ model User {
   emailVerified        Boolean  @default(false) @map("email_verified")
   emailVerificationCode String? @map("email_verification_code")
   emailVerificationExpires DateTime? @map("email_verification_expires")
+  verificationSkipUntil DateTime? @map("verification_skip_until")
   password             String   // Hashed with bcrypt
   role                 UserRole @default(EMPLOYEE)
   managerId            String?  @map("manager_id")

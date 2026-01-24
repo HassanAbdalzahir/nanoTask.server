@@ -119,7 +119,9 @@ export class AuthService {
   }
 
   async sendVerificationCode(email: string): Promise<boolean> {
-    const user = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
+    const user = await prisma.user.findFirst({
+      where: { email: email.toLowerCase().trim() },
+    });
     if (!user) throw createError("User not found", 404);
 
     const code = this.generateVerificationCode();
@@ -134,7 +136,9 @@ export class AuthService {
     });
 
     try {
-      await (await import("./email.service")).emailService.sendVerificationEmail(user.email, user.name, code);
+      await (
+        await import("./email.service")
+      ).emailService.sendVerificationEmail(user.email, user.name, code);
       return true;
     } catch (e) {
       logger.error("Failed to send verification email:", e);
@@ -143,18 +147,33 @@ export class AuthService {
   }
 
   async verifyEmail(email: string, code: string): Promise<boolean> {
-    const user = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
+    const user = await prisma.user.findFirst({
+      where: { email: email.toLowerCase().trim() },
+    });
     if (!user) throw createError("User not found", 404);
 
     if (!user.emailVerificationCode || !user.emailVerificationExpires) {
-      throw createError("No verification code found. Please request a new one.", 400);
+      throw createError(
+        "No verification code found. Please request a new one.",
+        400
+      );
     }
 
     if (user.emailVerificationExpires < new Date()) {
-      throw createError("Verification code has expired. Please request a new one.", 400);
+      throw createError(
+        "Verification code has expired. Please request a new one.",
+        400
+      );
     }
 
-    if (user.emailVerificationCode !== code) {
+    // Trim whitespace from code for comparison
+    const trimmedCode = code.trim();
+    const storedCode = user.emailVerificationCode.trim();
+
+    if (storedCode !== trimmedCode) {
+      logger.warn(
+        `Verification code mismatch for ${email}. Expected: "${storedCode}", Got: "${trimmedCode}"`
+      );
       throw createError("Invalid verification code", 400);
     }
 
@@ -164,6 +183,25 @@ export class AuthService {
         emailVerified: true,
         emailVerificationCode: null,
         emailVerificationExpires: null,
+      },
+    });
+
+    return true;
+  }
+
+  async skipVerification(email: string): Promise<boolean> {
+    const user = await prisma.user.findFirst({
+      where: { email: email.toLowerCase().trim() },
+    });
+    if (!user) throw createError("User not found", 404);
+
+    // Set verification skip until 15 days from now
+    const skipUntil = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000); // 15 days
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationSkipUntil: skipUntil,
       },
     });
 
@@ -182,23 +220,22 @@ export class AuthService {
     if (!user) return;
 
     const failedAttempts = user.failedLoginAttempts + 1;
-    const shouldLock =
-      failedAttempts >= env.MAX_LOGIN_ATTEMPTS;
+    const shouldLock = failedAttempts >= env.MAX_LOGIN_ATTEMPTS;
 
     await prisma.user.update({
       where: { id: userId },
       data: {
         failedLoginAttempts: failedAttempts,
         lockedUntil: shouldLock
-          ? new Date(
-              Date.now() + env.LOCKOUT_DURATION_MINUTES * 60 * 1000
-            )
+          ? new Date(Date.now() + env.LOCKOUT_DURATION_MINUTES * 60 * 1000)
           : null,
       },
     });
 
     if (shouldLock) {
-      logger.warn(`Account locked for user: ${userId} after ${failedAttempts} failed attempts`);
+      logger.warn(
+        `Account locked for user: ${userId} after ${failedAttempts} failed attempts`
+      );
     }
   }
 
@@ -245,14 +282,14 @@ export class AuthService {
           const workspace = await tx.workspace.create({
             data: {
               name: data.workspaceName!,
-          description: data.workspaceDescription,
+              description: data.workspaceDescription,
             },
-        });
+          });
 
-        // Create CEO user
+          // Create CEO user
           const user = await tx.user.create({
             data: {
-          name: data.name,
+              name: data.name,
               email: data.email.toLowerCase().trim(),
               password: hashedPassword,
               role: "CEO" as UserRole,
@@ -261,7 +298,7 @@ export class AuthService {
             },
           });
 
-        // Update workspace with CEO as creator
+          // Update workspace with CEO as creator
           await tx.workspace.update({
             where: { id: workspace.id },
             data: { createdById: user.id },
@@ -286,12 +323,16 @@ export class AuthService {
         // Send verification email (best-effort)
         try {
           const { email } = result.user;
-          await (await import("./email.service")).emailService.sendVerificationEmail(email, result.user.name, code);
+          await (
+            await import("./email.service")
+          ).emailService.sendVerificationEmail(email, result.user.name, code);
         } catch (e) {
           logger.warn("Failed to send verification email:", e);
         }
 
-        logger.info(`New CEO registered: ${result.user.email} with workspace: ${result.workspace.name}`);
+        logger.info(
+          `New CEO registered: ${result.user.email} with workspace: ${result.workspace.name}`
+        );
 
         // Don't automatically authenticate - require email verification
         return {
@@ -308,7 +349,11 @@ export class AuthService {
       }
 
       // Validate UUID format
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.managerId)) {
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          data.managerId
+        )
+      ) {
         throw createError("Invalid manager ID format", 400);
       }
 
@@ -324,7 +369,7 @@ export class AuthService {
       const existingUser = await prisma.user.findFirst({
         where: {
           email: data.email.toLowerCase().trim(),
-        workspaceId: manager.workspaceId,
+          workspaceId: manager.workspaceId,
         },
       });
 
@@ -347,12 +392,12 @@ export class AuthService {
       // Create user in the same workspace as manager
       const user = await prisma.user.create({
         data: {
-        name: data.name,
+          name: data.name,
           email: data.email.toLowerCase().trim(),
           password: hashedPassword,
           role: data.role as UserRole,
-        managerId: data.managerId,
-        workspaceId: manager.workspaceId,
+          managerId: data.managerId,
+          workspaceId: manager.workspaceId,
           requiresPasswordChange: false,
         },
       });
@@ -372,12 +417,16 @@ export class AuthService {
 
       // Send verification email (best-effort)
       try {
-        await (await import("./email.service")).emailService.sendVerificationEmail(user.email, user.name, code);
+        await (
+          await import("./email.service")
+        ).emailService.sendVerificationEmail(user.email, user.name, code);
       } catch (e) {
         logger.warn("Failed to send verification email:", e);
       }
 
-      logger.info(`New user registered: ${user.email} with role ${user.role} in workspace: ${manager.workspaceId}`);
+      logger.info(
+        `New user registered: ${user.email} with role ${user.role} in workspace: ${manager.workspaceId}`
+      );
 
       // Do not auto-authenticate; return empty tokens to let frontend prompt verification
       return {
@@ -456,8 +505,10 @@ export class AuthService {
         throw createError("Invalid email or password", 401);
       }
 
-      // Check email verification
-      if (!user.emailVerified) {
+      // Check email verification - allow if skipped within 15 days
+      const isVerificationSkipped =
+        user.verificationSkipUntil && user.verificationSkipUntil > new Date();
+      if (!user.emailVerified && !isVerificationSkipped) {
         await this.logLoginAttempt({
           userId: user.id,
           email: user.email,
@@ -466,15 +517,17 @@ export class AuthService {
           success: false,
           failureReason: "Email not verified",
         });
-        
+
         // Auto-send verification code
-        logger.info(`Auto-sending verification code to unverified user: ${user.email}`);
+        logger.info(
+          `Auto-sending verification code to unverified user: ${user.email}`
+        );
         try {
           await this.sendVerificationCode(user.email);
         } catch (err) {
           logger.warn("Failed to auto-send verification code:", err);
         }
-        
+
         // Throw error with special code for frontend to handle
         const error = createError(
           "Email not verified. A verification code has been sent to your email.",
@@ -557,7 +610,9 @@ export class AuthService {
     }
   }
 
-  async refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
+  async refreshAccessToken(
+    refreshToken: string
+  ): Promise<{ accessToken: string; refreshToken: string }> {
     try {
       // Find refresh token
       const tokenRecord = await prisma.refreshToken.findUnique({
@@ -594,7 +649,9 @@ export class AuthService {
 
       // Generate new tokens
       const accessToken = this.generateAccessToken(tokenRecord.user);
-      const newRefreshToken = await this.generateRefreshToken(tokenRecord.user.id);
+      const newRefreshToken = await this.generateRefreshToken(
+        tokenRecord.user.id
+      );
 
       return { accessToken, refreshToken: newRefreshToken };
     } catch (error) {
@@ -629,7 +686,7 @@ export class AuthService {
     } catch (error) {
       logger.error("Token validation error:", error);
       if (error instanceof jwt.JsonWebTokenError) {
-      throw createError("Invalid token", 401);
+        throw createError("Invalid token", 401);
       }
       if (error instanceof jwt.TokenExpiredError) {
         throw createError("Token expired", 401);
