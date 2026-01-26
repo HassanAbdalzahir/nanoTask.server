@@ -12,6 +12,8 @@ import {
   listFormSubmissions,
   listFormsSubmitted,
   listSubmittedFormsInSubtree,
+  listScheduledForms,
+  toggleFormSchedule,
 } from "../controllers/form.controller";
 import {
   authenticateToken,
@@ -47,6 +49,14 @@ router.get("/for-user", authenticateToken, listFormsForUser);
 // List forms that the authenticated user has submitted responses to
 router.get("/submitted", authenticateToken, listFormsSubmitted);
 
+// List all scheduled forms (for management)
+router.get(
+  "/scheduled",
+  authenticateToken,
+  requireManagerOrHigher,
+  listScheduledForms
+);
+
 // List submitted forms in manager's subtree (submissions from employees)
 router.get(
   "/submitted-subtree",
@@ -69,6 +79,15 @@ router.get("/:id", authenticateToken, getFormById);
 
 // Send form (explicit send)
 router.post("/:id/send", authenticateToken, csrfProtection, sendForm);
+
+// Toggle form schedule (enable/disable)
+router.patch(
+  "/:id/schedule",
+  authenticateToken,
+  csrfProtection,
+  requireManagerOrHigher,
+  toggleFormSchedule
+);
 
 // Resend a form to manager's subtree
 router.post(

@@ -5,7 +5,7 @@ import { setupTaskSockets } from "./sockets/task.socket";
 import App from "./app";
 import logger from "./utils/logger";
 import { taskService } from "./services/task.service";
-import "./services/formScheduler"; // Start form scheduling logic
+import { startFormScheduler } from "./services/formScheduler";
 
 class Server {
   private app: App;
@@ -28,6 +28,9 @@ class Server {
 
       // Pass IO instance to task service for notifications
       taskService.setIO(this.io);
+
+      // Start form scheduler after everything is ready
+      startFormScheduler();
 
       // Start server
       this.server.listen(env.PORT, () => {

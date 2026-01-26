@@ -24,14 +24,27 @@ const scheduleTypeMap: Record<string, FormScheduleType> = {
 function normalizeScheduleType(value: any): FormScheduleType | undefined {
   if (value == null) return undefined;
   const key = String(value).toLowerCase().trim();
-  return scheduleTypeMap[key as keyof typeof scheduleTypeMap];
+  const result = scheduleTypeMap[key as keyof typeof scheduleTypeMap];
+  if (!result) {
+    logger.warn(
+      `⚠️ Unknown scheduleType value: "${value}" (normalized to "${key}")`
+    );
+  }
+  return result;
 }
 
 // Send a form to recipients
 export const sendForm = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { recipientIds, scheduleType } = req.body;
+    const {
+      recipientIds,
+      scheduleType,
+      scheduleTime,
+      scheduleDayOfWeek,
+      scheduleDayOfMonth,
+      scheduleDate,
+    } = req.body;
     if (!id) {
       return res.status(400).json({ error: "Form ID is required." });
     }
@@ -69,68 +82,198 @@ export const sendForm = async (req: Request, res: Response) => {
       }
     }
 
+    // Check if this is a scheduled form (not ONCE)
+    const mappedScheduleType = normalizeScheduleType(scheduleType);
+    const isScheduledForm =
+      mappedScheduleType && mappedScheduleType !== FormScheduleType.ONCE;
+
+    logger.info(
+      `📋 Form send request - scheduleType: ${scheduleType}, mappedScheduleType: ${mappedScheduleType}, isScheduledForm: ${isScheduledForm}`,
+      {
+        scheduleType,
+        mappedScheduleType,
+        isScheduledForm,
+        scheduleTime,
+        scheduleDayOfWeek,
+        scheduleDayOfMonth,
+      }
+    );
+
     // Notify recipients (socket + email) and mark as sent
     const usersById = Object.fromEntries(users.map((u: any) => [u.id, u]));
     const io = (taskService as any).io as
       | import("socket.io").Server
       | undefined;
 
-    await Promise.all(
-      createdRecipients.map(async (rec) => {
-        try {
-          // Mark as sent in DB
-          await prisma.formRecipient.update({
-            where: { id: rec.id },
-            data: { sent: true, sentAt: new Date() },
-          });
-
-          const user = usersById[rec.userId];
-          if (!user) return;
-
-          // Socket notification (if connected)
-          if (io) {
-            try {
-              notifyFormReceived(io, form, user.id);
-            } catch (err) {
-              logger.error("Socket notifyFormReceived failed", err);
-            }
-          }
-
-          // Email notification (fire-and-forget)
+    // Only send immediately if NOT a scheduled form (ONCE or one-time)
+    // Scheduled forms (DAILY, WEEKLY, MONTHLY) should only be sent by the scheduler
+    if (!isScheduledForm) {
+      logger.info(
+        `✅ Sending form ${id} immediately (not scheduled or scheduleType is undefined)`
+      );
+      await Promise.all(
+        createdRecipients.map(async (rec) => {
           try {
-            const formUrl = `${env.APP_URL.replace(/\/$/, "")}/forms/${form.id}`;
-            emailService
-              .sendEmail({
-                to: user.email,
-                subject: `New form: ${form.title}`,
-                html: `<p>${form.description || ""}</p><p><a href="${formUrl}">Open form</a></p>`,
-              })
-              .catch((err) =>
-                logger.error("Failed to send form email to " + user.email, err)
+            // Mark as sent in DB
+            await prisma.formRecipient.update({
+              where: { id: rec.id },
+              data: { sent: true, sentAt: new Date() },
+            });
+
+            const user = usersById[rec.userId];
+            if (!user) return;
+
+            // Socket notification (if connected)
+            if (io) {
+              try {
+                notifyFormReceived(io, form, user.id);
+              } catch (err) {
+                logger.error("Socket notifyFormReceived failed", err);
+              }
+            }
+
+            // Email notification (fire-and-forget)
+            try {
+              const formUrl = `${env.APP_URL.replace(/\/$/, "")}/forms/${form.id}`;
+              emailService
+                .sendEmail({
+                  to: user.email,
+                  subject: `New form: ${form.title}`,
+                  html: `<p>${form.description || ""}</p><p><a href="${formUrl}">Open form</a></p>`,
+                })
+                .catch((err) =>
+                  logger.error(
+                    "Failed to send form email to " + user.email,
+                    err
+                  )
+                );
+            } catch (err) {
+              logger.error(
+                "Error while queuing email send for form recipient",
+                err
               );
+            }
           } catch (err) {
-            logger.error(
-              "Error while queuing email send for form recipient",
-              err
-            );
+            logger.error("Failed to update FormRecipient after send", err);
           }
-        } catch (err) {
-          logger.error("Failed to update FormRecipient after send", err);
-        }
-      })
-    );
-    // Optionally update scheduleType (map frontend values to Prisma enum)
+        })
+      );
+    } else {
+      // For scheduled forms, just create the recipient records but don't mark as sent
+      // The scheduler will handle sending at the scheduled time
+      logger.info(
+        `⏰ Form ${id} is scheduled (${mappedScheduleType}), skipping immediate send. Scheduler will handle sending at scheduled time.`
+      );
+    }
+
+    // Update schedule fields if provided
     let updatedForm = form;
-    const mappedScheduleType = normalizeScheduleType(scheduleType);
-    if (scheduleType && !mappedScheduleType) {
+    const updateData: any = {};
+
+    if (scheduleType && mappedScheduleType) {
+      updateData.scheduleType = mappedScheduleType;
+    } else if (scheduleType && !mappedScheduleType) {
       logger.warn("Received invalid scheduleType when sending form", {
         scheduleType,
       });
     }
-    if (mappedScheduleType && mappedScheduleType !== form.scheduleType) {
+
+    // Update schedule time if provided (for all schedule types)
+    if (
+      scheduleTime !== undefined &&
+      scheduleTime !== null &&
+      scheduleTime !== ""
+    ) {
+      updateData.scheduleTime = scheduleTime;
+    }
+
+    // Update schedule day of week if provided (for WEEKLY)
+    if (
+      scheduleDayOfWeek !== undefined &&
+      mappedScheduleType === FormScheduleType.WEEKLY
+    ) {
+      updateData.scheduleDayOfWeek = parseInt(String(scheduleDayOfWeek), 10);
+    }
+
+    // Update schedule day of month if provided (for MONTHLY)
+    if (
+      scheduleDayOfMonth !== undefined &&
+      mappedScheduleType === FormScheduleType.MONTHLY
+    ) {
+      updateData.scheduleDayOfMonth = parseInt(String(scheduleDayOfMonth), 10);
+    }
+
+    // Update schedule date if provided (for ONCE or SPECIFIC_DATE)
+    if (
+      scheduleDate !== undefined &&
+      (mappedScheduleType === FormScheduleType.ONCE ||
+        mappedScheduleType === FormScheduleType.SPECIFIC_DATE)
+    ) {
+      updateData.scheduleDate = new Date(scheduleDate);
+    }
+
+    // Set isActive to true for scheduled forms (so scheduler picks them up)
+    if (mappedScheduleType && mappedScheduleType !== FormScheduleType.ONCE) {
+      updateData.isActive = true;
+    }
+
+    // Only update if there are changes
+    if (Object.keys(updateData).length > 0) {
+      logger.info(`📝 Updating form ${id} with schedule data:`, {
+        updateData,
+        originalScheduleType: form.scheduleType,
+        originalScheduleTime: form.scheduleTime,
+        originalIsActive: form.isActive,
+      });
+
+      // Check if schedule time changed - if so, reset recipient sent status
+      const scheduleTimeChanged =
+        scheduleTime !== undefined &&
+        scheduleTime !== null &&
+        scheduleTime !== "" &&
+        form.scheduleTime !== scheduleTime;
+
+      const scheduleTypeChanged =
+        mappedScheduleType &&
+        mappedScheduleType !== FormScheduleType.ONCE &&
+        form.scheduleType !== mappedScheduleType;
+
       updatedForm = await prisma.form.update({
         where: { id },
-        data: { scheduleType: mappedScheduleType },
+        data: updateData,
+      });
+
+      // Reset recipient sent status if schedule time or type changed (for recurring schedules)
+      if (
+        (scheduleTimeChanged || scheduleTypeChanged) &&
+        mappedScheduleType &&
+        mappedScheduleType !== FormScheduleType.ONCE
+      ) {
+        logger.info(
+          `🔄 Resetting recipient sent status for form ${id} due to schedule change`
+        );
+        await prisma.formRecipient.updateMany({
+          where: { formId: id },
+          data: { sent: false, sentAt: null },
+        });
+        logger.info(`✅ Reset sent status for all recipients of form ${id}`);
+      }
+
+      logger.info(`✅ Form ${id} updated successfully:`, {
+        scheduleType: updatedForm.scheduleType,
+        scheduleTime: updatedForm.scheduleTime,
+        scheduleDayOfWeek: updatedForm.scheduleDayOfWeek,
+        scheduleDayOfMonth: updatedForm.scheduleDayOfMonth,
+        isActive: updatedForm.isActive,
+        recipientsReset: scheduleTimeChanged || scheduleTypeChanged,
+      });
+    } else {
+      logger.warn(`⚠️ No schedule data to update for form ${id}. Received:`, {
+        scheduleType,
+        scheduleTime,
+        scheduleDayOfWeek,
+        scheduleDayOfMonth,
+        scheduleDate,
       });
     }
     // Optionally mark as sent (add sentAt field if you want)
@@ -260,7 +403,10 @@ export const listFormsForUser = async (req: Request, res: Response) => {
 
     logger.info(`listFormsForUser: Fetching forms for user ${req.user.id}`);
     const recipientRows = await prisma.formRecipient.findMany({
-      where: { userId: req.user.id },
+      where: {
+        userId: req.user.id,
+        sent: true, // Only include forms that have actually been sent
+      },
       include: {
         form: true,
         responses: {
@@ -291,13 +437,11 @@ export const listFormsForUser = async (req: Request, res: Response) => {
       error: error instanceof Error ? error.stack : error,
       userId: req.user?.id,
     });
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: "Failed to list forms for user",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      success: false,
+      error: "Failed to list forms for user",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -389,13 +533,11 @@ export const listFormsForManager = async (req: Request, res: Response) => {
       error: error instanceof Error ? error.stack : error,
       userId: req.user?.id,
     });
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: "Failed to list forms for manager",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      success: false,
+      error: "Failed to list forms for manager",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -461,13 +603,11 @@ export const listFormsSubmitted = async (req: Request, res: Response) => {
       error: error instanceof Error ? error.stack : error,
       userId: req.user?.id,
     });
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: "Failed to list submitted forms",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      success: false,
+      error: "Failed to list submitted forms",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -541,12 +681,10 @@ export const resendForm = async (req: Request, res: Response) => {
     return;
   } catch (error) {
     logger.error("Failed to resend form", error);
-    res
-      .status(500)
-      .json({
-        error: "Failed to resend form",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      error: "Failed to resend form",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -606,12 +744,10 @@ export const submitFormResponse = async (req: Request, res: Response) => {
       logger.warn(
         `submitFormResponse: User ${req.user.id} is not a recipient of form ${id}`
       );
-      return res
-        .status(403)
-        .json({
-          success: false,
-          error: "You are not a recipient of this form",
-        });
+      return res.status(403).json({
+        success: false,
+        error: "You are not a recipient of this form",
+      });
     }
 
     // Handle file uploads if any
@@ -712,13 +848,11 @@ export const submitFormResponse = async (req: Request, res: Response) => {
       }
     }
 
-    res
-      .status(201)
-      .json({
-        success: true,
-        data: resp,
-        message: "Form response submitted successfully",
-      });
+    res.status(201).json({
+      success: true,
+      data: resp,
+      message: "Form response submitted successfully",
+    });
     return;
   } catch (error) {
     logger.error("Failed to submit form response", {
@@ -795,13 +929,11 @@ export const listFormSubmissions = async (req: Request, res: Response) => {
       error: error instanceof Error ? error.stack : error,
       formId: req.params.id,
     });
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: "Failed to list form submissions",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      success: false,
+      error: "Failed to list form submissions",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -821,12 +953,10 @@ export const listSubmittedFormsInSubtree = async (
 
     // Only managers and CEOs can see subtree submissions
     if (req.user.role !== "MANAGER" && req.user.role !== "CEO") {
-      return res
-        .status(403)
-        .json({
-          success: false,
-          error: "Only managers can view subtree submissions",
-        });
+      return res.status(403).json({
+        success: false,
+        error: "Only managers can view subtree submissions",
+      });
     }
 
     logger.info(
@@ -927,13 +1057,11 @@ export const listSubmittedFormsInSubtree = async (
       error: error instanceof Error ? error.stack : error,
       userId: req.user?.id,
     });
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: "Failed to list submitted forms in subtree",
-        details: error instanceof Error ? error.message : error,
-      });
+    res.status(500).json({
+      success: false,
+      error: "Failed to list submitted forms in subtree",
+      details: error instanceof Error ? error.message : error,
+    });
     return;
   }
 };
@@ -986,12 +1114,10 @@ export const createForm = async (req: Request, res: Response) => {
         where: { id: workspaceId },
       });
     } catch (err) {
-      return res
-        .status(500)
-        .json({
-          error: "Database error while checking workspace.",
-          details: err instanceof Error ? err.message : err,
-        });
+      return res.status(500).json({
+        error: "Database error while checking workspace.",
+        details: err instanceof Error ? err.message : err,
+      });
     }
     if (!workspace) {
       return res.status(404).json({
@@ -1037,15 +1163,13 @@ export const createForm = async (req: Request, res: Response) => {
           details: error,
         });
       }
-      return res
-        .status(500)
-        .json({
-          error: "Failed to create form",
-          details:
-            error instanceof Error
-              ? { message: error.message, stack: error.stack }
-              : error,
-        });
+      return res.status(500).json({
+        error: "Failed to create form",
+        details:
+          error instanceof Error
+            ? { message: error.message, stack: error.stack }
+            : error,
+      });
     }
 
     // TODO: Save files as FormAttachment records
@@ -1065,6 +1189,108 @@ export const createForm = async (req: Request, res: Response) => {
       .status(500)
       .json({ error: "Failed to create form (unexpected error)", details });
     return;
+  }
+};
+
+// List all scheduled forms (for management)
+export const listScheduledForms = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      return res.status(401).json({ error: "User not found" });
+    }
+
+    // Get all active scheduled forms in the user's workspace
+    const scheduledForms = await prisma.form.findMany({
+      where: {
+        workspaceId: user.workspaceId,
+        isActive: true,
+        scheduleType: {
+          in: [
+            FormScheduleType.DAILY,
+            FormScheduleType.WEEKLY,
+            FormScheduleType.MONTHLY,
+            FormScheduleType.SPECIFIC_DATE,
+          ],
+        },
+      },
+      include: {
+        recipients: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        },
+        createdBy: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    return res.json(scheduledForms);
+  } catch (error) {
+    logger.error("Failed to list scheduled forms", {
+      error: error instanceof Error ? error.stack || error.message : error,
+    });
+    return res.status(500).json({
+      error: "Failed to list scheduled forms",
+      details: error instanceof Error ? error.message : error,
+    });
+  }
+};
+
+// Toggle form active status (enable/disable scheduling)
+export const toggleFormSchedule = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { isActive } = req.body;
+
+    if (typeof isActive !== "boolean") {
+      return res.status(400).json({ error: "isActive must be a boolean" });
+    }
+
+    const form = await prisma.form.findUnique({ where: { id } });
+    if (!form) {
+      return res.status(404).json({ error: "Form not found" });
+    }
+
+    const updatedForm = await prisma.form.update({
+      where: { id },
+      data: { isActive },
+    });
+
+    logger.info(`Form ${id} schedule ${isActive ? "enabled" : "disabled"}`);
+
+    return res.json({
+      success: true,
+      message: `Form schedule ${isActive ? "enabled" : "disabled"}`,
+      form: updatedForm,
+    });
+  } catch (error) {
+    logger.error("Failed to toggle form schedule", {
+      error: error instanceof Error ? error.stack || error.message : error,
+    });
+    return res.status(500).json({
+      error: "Failed to toggle form schedule",
+      details: error instanceof Error ? error.message : error,
+    });
   }
 };
 
