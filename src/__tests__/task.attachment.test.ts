@@ -13,7 +13,9 @@ describe("Task attachments", () => {
   beforeAll(async () => {
     let workspace = await prisma.workspace.findFirst();
     if (!workspace) {
-      workspace = await prisma.workspace.create({ data: { name: `test-ws-${Date.now()}` } });
+      workspace = await prisma.workspace.create({
+        data: { name: `test-ws-${Date.now()}` },
+      });
     }
     workspaceId = workspace.id;
 
@@ -32,9 +34,13 @@ describe("Task attachments", () => {
       data: {
         title: "Test Task",
         description: "For attachments",
-        assignedToId: creatorId,
         createdById: creatorId,
         workspaceId,
+        assignees: {
+          create: {
+            userId: creatorId,
+          },
+        },
       },
     });
     taskId = task.id;
@@ -48,26 +54,44 @@ describe("Task attachments", () => {
       for (const f of files) {
         await fs.unlink(path.join(uploadDir, f)).catch(() => {});
       }
-    } catch (e) {}
+    } catch {
+      // Ignore cleanup errors
+    }
 
     // Delete only records created for this test by workspaceId
-    await prisma.taskAttachment.deleteMany({ where: { file: { workspaceId } } }).catch(() => {});
+    await prisma.taskAttachment
+      .deleteMany({ where: { file: { workspaceId } } })
+      .catch(() => {});
     await prisma.file.deleteMany({ where: { workspaceId } }).catch(() => {});
     await prisma.task.deleteMany({ where: { workspaceId } }).catch(() => {});
     await prisma.user.deleteMany({ where: { workspaceId } }).catch(() => {});
-    await prisma.workspace.deleteMany({ where: { id: workspaceId } }).catch(() => {});
+    await prisma.workspace
+      .deleteMany({ where: { id: workspaceId } })
+      .catch(() => {});
 
     await prisma.$disconnect();
   });
 
   test("addAttachment saves file and creates DB records", async () => {
     const buffer = Buffer.from("hello world");
-    const file = await taskService.addAttachment(taskId, { buffer, originalName: "hello.txt", mimeType: "text/plain", size: buffer.length }, creatorId, workspaceId);
+    const file = await taskService.addAttachment(
+      taskId,
+      {
+        buffer,
+        originalName: "hello.txt",
+        mimeType: "text/plain",
+        size: buffer.length,
+      },
+      creatorId,
+      workspaceId
+    );
 
     expect(file).toBeDefined();
     expect(file.originalName).toBe("hello.txt");
 
-    const attachment = await prisma.taskAttachment.findFirst({ where: { fileId: file.id } });
+    const attachment = await prisma.taskAttachment.findFirst({
+      where: { fileId: file.id },
+    });
     expect(attachment).toBeDefined();
   });
 });

@@ -40,6 +40,29 @@ export interface TokenPayload {
 }
 
 export class AuthService {
+  // Transform Prisma role enum to frontend format
+  private transformRole(role: UserRole): "CEO" | "Manager" | "Employee" {
+    switch (role) {
+      case UserRole.CEO:
+        return "CEO";
+      case UserRole.MANAGER:
+        return "Manager";
+      case UserRole.EMPLOYEE:
+        return "Employee";
+      default:
+        return role as "CEO" | "Manager" | "Employee";
+    }
+  }
+
+  // Transform user object to match frontend expectations
+  private transformUser(user: any): any {
+    if (!user) return user;
+    return {
+      ...user,
+      role: this.transformRole(user.role),
+    };
+  }
+
   // Hash password
   private async hashPassword(password: string): Promise<string> {
     const salt = await bcrypt.genSalt(12);
@@ -336,7 +359,7 @@ export class AuthService {
 
         // Don't automatically authenticate - require email verification
         return {
-          user: { ...result.user, password: undefined },
+          user: this.transformUser({ ...result.user, password: undefined }),
           accessToken: "",
           refreshToken: "",
           workspace: result.workspace,
@@ -430,7 +453,7 @@ export class AuthService {
 
       // Do not auto-authenticate; return empty tokens to let frontend prompt verification
       return {
-        user: { ...user, password: undefined },
+        user: this.transformUser({ ...user, password: undefined }),
         accessToken: "",
         refreshToken: "",
       };
@@ -573,7 +596,7 @@ export class AuthService {
       );
 
       return {
-        user: { ...user, password: undefined },
+        user: this.transformUser({ ...user, password: undefined }),
         accessToken,
         refreshToken,
         workspace,
@@ -682,7 +705,7 @@ export class AuthService {
         throw createError("User not found", 401);
       }
 
-      return user;
+      return this.transformUser(user);
     } catch (error) {
       logger.error("Token validation error:", error);
       if (error instanceof jwt.JsonWebTokenError) {

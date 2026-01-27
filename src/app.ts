@@ -12,12 +12,16 @@ import prisma from "./lib/prisma";
 import authRoutes from "./routes/auth.routes";
 import userRoutes from "./routes/user.routes";
 import taskRoutes from "./routes/task.routes";
+import subtaskRoutes from "./routes/subtask.routes";
+import taskHistoryRoutes from "./routes/taskHistory.routes";
 import projectRoutes from "./routes/project.routes";
 import announcementRoutes from "./routes/announcement.routes";
 import loginLogRoutes from "./routes/loginLog.routes";
 import statisticsRoutes from "./routes/statistics.routes";
 import attendanceRoutes from "./routes/attendance.routes";
 import formRoutes from "./routes/form.routes";
+import phaseRoutes from "./routes/phase.routes";
+import activityLogRoutes from "./routes/activityLog.routes";
 
 // Import middleware
 import { errorHandler, notFound } from "./middleware/errorHandler";
@@ -176,23 +180,30 @@ export class App {
     this.app.use("/api/v1/auth", authRoutes);
     this.app.use("/api/v1/users", userRoutes);
     this.app.use("/api/v1/tasks", taskRoutes);
+    this.app.use("/api/v1", subtaskRoutes);
+    this.app.use("/api/v1", taskHistoryRoutes);
     this.app.use("/api/v1/projects", projectRoutes);
     this.app.use("/api/v1/announcements", announcementRoutes);
     this.app.use("/api/v1/login-logs", loginLogRoutes);
     this.app.use("/api/v1/statistics", statisticsRoutes);
     this.app.use("/api/v1/attendance", attendanceRoutes);
     this.app.use("/api/v1/forms", formRoutes);
+    this.app.use("/api/v1/phases", phaseRoutes);
+    this.app.use("/api/v1/activity-logs", activityLogRoutes);
 
     // Legacy API routes (redirect to v1)
     this.app.use("/api/auth", authRoutes);
     this.app.use("/api/users", userRoutes);
     this.app.use("/api/tasks", taskRoutes);
+    this.app.use("/api", subtaskRoutes);
+    this.app.use("/api", taskHistoryRoutes);
     this.app.use("/api/projects", projectRoutes);
     this.app.use("/api/announcements", announcementRoutes);
     this.app.use("/api/login-logs", loginLogRoutes);
     this.app.use("/api/statistics", statisticsRoutes);
     this.app.use("/api/attendance", attendanceRoutes);
     this.app.use("/api/forms", formRoutes);
+    this.app.use("/api/phases", phaseRoutes);
 
     // API documentation endpoint
     this.app.get("/api", (_req, res) => {

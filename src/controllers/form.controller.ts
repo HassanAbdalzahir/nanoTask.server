@@ -738,6 +738,9 @@ export const submitFormResponse = async (req: Request, res: Response) => {
     // Ensure user is a recipient
     const recipient = await prisma.formRecipient.findUnique({
       where: { formId_userId: { formId: id, userId: req.user.id } },
+      include: {
+        responses: true, // Check if already submitted
+      },
     });
 
     if (!recipient) {
@@ -747,6 +750,63 @@ export const submitFormResponse = async (req: Request, res: Response) => {
       return res.status(403).json({
         success: false,
         error: "You are not a recipient of this form",
+      });
+    }
+
+    // Check if user already submitted this form
+    if (recipient.responses.length > 0) {
+      logger.warn(
+        `submitFormResponse: User ${req.user.id} already submitted form ${id}`
+      );
+      return res.status(400).json({
+        success: false,
+        error: "You have already submitted this form",
+      });
+    }
+
+    // Check if this is the most recent form sent to the user for this template
+    // If a newer form was sent (with a later sentAt), the old one cannot be submitted
+    const mostRecentRecipient = await prisma.formRecipient.findFirst({
+      where: {
+        formId: id,
+        userId: req.user.id,
+        sent: true,
+      },
+      orderBy: {
+        sentAt: "desc",
+      },
+    });
+
+    if (!mostRecentRecipient) {
+      logger.warn(
+        `submitFormResponse: No sent form found for user ${req.user.id} and form ${id}`
+      );
+      return res.status(403).json({
+        success: false,
+        error: "This form has not been sent to you",
+      });
+    }
+
+    // If the recipient trying to submit is not the most recent one, reject
+    if (mostRecentRecipient.id !== recipient.id) {
+      logger.warn(
+        `submitFormResponse: User ${req.user.id} trying to submit old form ${id}. Most recent sent at ${mostRecentRecipient.sentAt}, this one sent at ${recipient.sentAt}`
+      );
+      return res.status(400).json({
+        success: false,
+        error:
+          "This form has been replaced by a newer version. Please submit the most recent form.",
+      });
+    }
+
+    // Also check if sentAt exists (form was actually sent)
+    if (!recipient.sent || !recipient.sentAt) {
+      logger.warn(
+        `submitFormResponse: Form ${id} was not sent to user ${req.user.id}`
+      );
+      return res.status(403).json({
+        success: false,
+        error: "This form has not been sent to you",
       });
     }
 

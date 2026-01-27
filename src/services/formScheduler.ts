@@ -108,6 +108,32 @@ async function sendFormToRecipients(
   await Promise.all(
     recipientIds.map(async (userId) => {
       try {
+        // Check if user has an unsubmitted form of the same template
+        // A form is unsubmitted if:
+        // 1. FormRecipient exists with sent=true
+        // 2. No FormResponse exists for that recipient
+        const existingRecipient = await prisma.formRecipient.findUnique({
+          where: { formId_userId: { formId: form.id, userId } },
+          include: {
+            responses: true, // Check if there are any responses
+          },
+        });
+
+        // If user has an unsubmitted form (sent but no response), mark it as expired
+        if (
+          existingRecipient &&
+          existingRecipient.sent &&
+          existingRecipient.responses.length === 0
+        ) {
+          logger.info(
+            `User ${userId} has unsubmitted form ${form.id} (sent at ${existingRecipient.sentAt}), new form will replace it`
+          );
+
+          // The old recipient will remain in DB but won't be accessible for submission
+          // since we'll create/update a new recipient record with a new sentAt timestamp
+          // Users can only submit the most recent form sent to them
+        }
+
         // Get or create FormRecipient record
         let recipient = await prisma.formRecipient.findUnique({
           where: { formId_userId: { formId: form.id, userId } },
@@ -119,7 +145,7 @@ async function sendFormToRecipients(
           });
         }
 
-        // Update sent status and timestamp
+        // Update sent status and timestamp (this makes it the "current" form for submission)
         await prisma.formRecipient.update({
           where: { id: recipient.id },
           data: { sent: true, sentAt: new Date() },

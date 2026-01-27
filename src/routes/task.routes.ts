@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { taskController } from "../controllers/task.controller";
+import { taskHistoryController } from "../controllers/taskHistory.controller";
 import { authenticateToken } from "../middleware/auth.middleware";
 import { apiLimiter } from "../middleware/rateLimiter";
 import { validate, schemas } from "../middleware/validation";
@@ -242,6 +243,7 @@ router.get("/subordinates", taskController.getTasksForSubordinates);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
+router.get("/:taskId/history", taskHistoryController.getTaskHistory);
 router.get("/:taskId", taskController.getTaskById);
 
 /**
@@ -515,6 +517,17 @@ router.delete("/:taskId", csrfProtection, taskController.deleteTask);
  *               $ref: '#/components/schemas/Error'
  */
 router.put("/:taskId/status", csrfProtection, taskController.updateTaskStatus);
+router.post(
+  "/:taskId/assignees",
+  csrfProtection,
+  taskController.assignUsersToTask
+);
+router.delete(
+  "/:taskId/assignees/:userId",
+  csrfProtection,
+  taskController.removeUserFromTask
+);
+router.put("/:taskId/phase", csrfProtection, taskController.updateTaskPhase);
 
 /**
  * @swagger

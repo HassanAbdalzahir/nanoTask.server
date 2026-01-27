@@ -1,0 +1,3 @@
+-- This migration was incomplete - the index creation was moved to migration 20260127150000
+-- where the phase_id column is actually created first
+-- No-op migration to maintain migration history

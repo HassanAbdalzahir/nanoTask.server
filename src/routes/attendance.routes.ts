@@ -17,6 +17,30 @@ router.post(
   attendanceController.checkIn
 );
 
+router.post(
+  "/check-out",
+  csrfProtection,
+  validate(schemas.attendanceCheckOut),
+  attendanceController.checkOut
+);
+
+router.get("/status", attendanceController.getStatus);
+
+router.get(
+  "/stats",
+  validate(schemas.attendanceStats),
+  attendanceController.getStats
+);
+
 router.get("/", validate(schemas.attendanceList), attendanceController.list);
+
+router.get("/policy", attendanceController.getPolicy);
+
+router.post(
+  "/policy",
+  csrfProtection,
+  validate(schemas.attendancePolicy),
+  attendanceController.createOrUpdatePolicy
+);
 
 export default router;

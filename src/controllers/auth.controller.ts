@@ -2,6 +2,30 @@ import { Request, Response, NextFunction } from "express";
 import { authService, RegisterData, LoginData } from "../services/auth.service";
 import { asyncHandler } from "../middleware/errorHandler";
 import { env } from "../config/env";
+import { UserRole } from "@prisma/client";
+
+// Transform Prisma role enum to frontend format
+const transformRole = (role: UserRole): "CEO" | "Manager" | "Employee" => {
+  switch (role) {
+    case UserRole.CEO:
+      return "CEO";
+    case UserRole.MANAGER:
+      return "Manager";
+    case UserRole.EMPLOYEE:
+      return "Employee";
+    default:
+      return role as "CEO" | "Manager" | "Employee";
+  }
+};
+
+// Transform user object to match frontend expectations
+const transformUser = (user: any): any => {
+  if (!user) return user;
+  return {
+    ...user,
+    role: transformRole(user.role),
+  };
+};
 
 // Helper to create consistent cookie options depending on environment
 const makeCookieOpts = (maxAge: number) => ({
@@ -141,7 +165,7 @@ export class AuthController {
       res.status(200).json({
         success: true,
         data: {
-          user: req.user,
+          user: transformUser(req.user),
         },
       });
     }

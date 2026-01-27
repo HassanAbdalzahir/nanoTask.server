@@ -5,6 +5,7 @@ import { setupTaskSockets } from "./sockets/task.socket";
 import App from "./app";
 import logger from "./utils/logger";
 import { taskService } from "./services/task.service";
+import { attendanceService } from "./services/attendance.service";
 import { startFormScheduler } from "./services/formScheduler";
 
 class Server {
@@ -26,8 +27,9 @@ class Server {
       // Setup Socket.io handlers
       setupTaskSockets(this.io);
 
-      // Pass IO instance to task service for notifications
+      // Pass IO instance to services for notifications
       taskService.setIO(this.io);
+      attendanceService.setIO(this.io);
 
       // Start form scheduler after everything is ready
       startFormScheduler();

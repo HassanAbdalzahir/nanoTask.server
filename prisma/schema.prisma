@@ -6,8 +6,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
   shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
@@ -22,18 +22,22 @@ model Workspace {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   // Relations
-  createdBy User?        @relation("WorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  users     User[]
-  tasks     Task[]
-  projects  Project[]
-  labels    Label[]
-  files     File[]
+  createdBy         User?             @relation("WorkspaceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  users             User[]
+  tasks             Task[]
+  projects          Project[]
+  labels            Label[]
+  files             File[]
   attendanceRecords Attendance[]
-  chatMessages ChatMessage[] @relation("ChatMessages")
-  announcements Announcement[] @relation("Announcements")
+  attendancePolicy  AttendancePolicy?
+  chatMessages      ChatMessage[]     @relation("ChatMessages")
+  announcements     Announcement[]    @relation("Announcements")
 
   // Forms/Reports
-  forms         Form[]
+  forms Form[]
+
+  // Task Phases
+  taskPhases TaskPhase[]
 
   @@index([isActive])
   @@index([name])
@@ -42,49 +46,55 @@ model Workspace {
 
 // User model - Hierarchical structure (CEO → Manager → Employee)
 model User {
-  id                   String   @id @default(uuid())
-  name                 String   @db.VarChar(100)
-  email                String   @db.VarChar(255)
-  emailVerified        Boolean  @default(false) @map("email_verified")
-  emailVerificationCode String? @map("email_verification_code")
+  id                       String    @id @default(uuid())
+  name                     String    @db.VarChar(100)
+  email                    String    @db.VarChar(255)
+  emailVerified            Boolean   @default(false) @map("email_verified")
+  emailVerificationCode    String?   @map("email_verification_code")
   emailVerificationExpires DateTime? @map("email_verification_expires")
-  verificationSkipUntil DateTime? @map("verification_skip_until")
-  password             String   // Hashed with bcrypt
-  role                 UserRole @default(EMPLOYEE)
-  managerId            String?  @map("manager_id")
-  workspaceId         String   @map("workspace_id")
-  canCreateProjects    Boolean  @default(false) @map("can_create_projects")
-  canAssignTasks       Boolean  @default(false) @map("can_assign_tasks")
-  canViewAllAttendance Boolean  @default(false) @map("can_view_all_attendance")
-  requiresPasswordChange Boolean @default(false) @map("requires_password_change")
-  failedLoginAttempts  Int      @default(0) @map("failed_login_attempts")
-  lockedUntil          DateTime? @map("locked_until")
-  lastSeen             DateTime? @map("last_seen")
-  createdAt            DateTime @default(now()) @map("created_at")
-  updatedAt            DateTime @updatedAt @map("updated_at")
+  verificationSkipUntil    DateTime? @map("verification_skip_until")
+  password                 String // Hashed with bcrypt
+  role                     UserRole  @default(EMPLOYEE)
+  managerId                String?   @map("manager_id")
+  workspaceId              String    @map("workspace_id")
+  canCreateProjects        Boolean   @default(false) @map("can_create_projects")
+  canAssignTasks           Boolean   @default(false) @map("can_assign_tasks")
+  canViewAllAttendance     Boolean   @default(false) @map("can_view_all_attendance")
+  requiresPasswordChange   Boolean   @default(false) @map("requires_password_change")
+  failedLoginAttempts      Int       @default(0) @map("failed_login_attempts")
+  lockedUntil              DateTime? @map("locked_until")
+  lastSeen                 DateTime? @map("last_seen")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  workspace            Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  manager             User?     @relation("UserHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
-  subordinates        User[]     @relation("UserHierarchy")
-  createdWorkspace    Workspace? @relation("WorkspaceCreator")
-  createdTasks        Task[]     @relation("TaskCreator")
-  assignedTasks       Task[]     @relation("TaskAssignee")
-  createdProjects     Project[]  @relation("ProjectCreator")
-  taskComments        TaskComment[]
-  refreshTokens       RefreshToken[]
-  chatMessages        ChatMessage[]
-  uploadedFiles       File[]     @relation("FileUploader")
-  loginLogs           LoginLog[]
-  attendanceRecords   Attendance[]
-  createdAnnouncements Announcement[] @relation("AnnouncementCreator")
-  announcementViewers AnnouncementViewer[]
+  workspace            Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  manager              User?                @relation("UserHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
+  subordinates         User[]               @relation("UserHierarchy")
+  createdWorkspace     Workspace?           @relation("WorkspaceCreator")
+  createdTasks         Task[]               @relation("TaskCreator")
+  assignedTasks        TaskAssignee[]
+  createdProjects      Project[]            @relation("ProjectCreator")
+  taskComments         TaskComment[]
+  refreshTokens        RefreshToken[]
+  chatMessages         ChatMessage[]
+  uploadedFiles        File[]               @relation("FileUploader")
+  loginLogs            LoginLog[]
+  attendanceRecords    Attendance[]
+  createdAnnouncements Announcement[]       @relation("AnnouncementCreator")
+  announcementViewers  AnnouncementViewer[]
 
   // Forms/Reports
-  createdForms      Form[]        @relation("UserCreatedForms")
-  formRecipients    FormRecipient[]
-  formResponses     FormResponse[] @relation("UserFormResponses")
+  createdForms            Form[]           @relation("UserCreatedForms")
+  formRecipients          FormRecipient[]
+  formResponses           FormResponse[]   @relation("UserFormResponses")
   uploadedFormAttachments FormAttachment[] @relation("UserUploadedFormAttachments")
+
+  // Subtasks
+  assignedSubTasks SubTask[] @relation("SubTaskAssignee")
+
+  // Task History
+  taskHistory TaskHistory[]
 
   @@unique([email, workspaceId], name: "unique_email_per_workspace")
   @@index([workspaceId])
@@ -120,39 +130,114 @@ model Project {
   @@map("projects")
 }
 
-// Task model
-model Task {
-  id          String      @id @default(uuid())
-  title       String      @db.VarChar(200)
-  description String      @db.Text
-  status      TaskStatus  @default(PENDING)
-  priority    TaskPriority @default(MEDIUM)
-  assignedToId String     @map("assigned_to_id")
-  createdById  String     @map("created_by_id")
-  workspaceId String      @map("workspace_id")
-  projectId   String?     @map("project_id")
-  deadline    DateTime?
-  createdAt   DateTime    @default(now()) @map("created_at")
-  updatedAt   DateTime    @updatedAt @map("updated_at")
+// Task Phase model - Customizable phases for workflow tracking
+model TaskPhase {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  order       Int      @default(0) // For sequencing phases
+  color       String   @db.VarChar(7) // Hex color for UI
+  workspaceId String   @map("workspace_id")
+  isDefault   Boolean  @default(false) @map("is_default")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   // Relations
-  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  assignedTo User          @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
-  createdBy  User          @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  project    Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  comments   TaskComment[]
-  labels     TaskLabel[]
-  attachments TaskAttachment[]
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+  subtasks  SubTask[]
 
   @@index([workspaceId])
-  @@index([assignedToId])
+  @@index([order])
+  @@map("task_phases")
+}
+
+// Task model
+model Task {
+  id             String       @id @default(uuid())
+  title          String       @db.VarChar(200)
+  description    String       @db.Text
+  status         TaskStatus   @default(PENDING)
+  priority       TaskPriority @default(MEDIUM)
+  createdById    String       @map("created_by_id")
+  workspaceId    String       @map("workspace_id")
+  projectId      String?      @map("project_id")
+  currentPhaseId String?      @map("current_phase_id")
+  deadline       DateTime?
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  // Relations
+  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  assignees    TaskAssignee[]
+  createdBy    User             @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  project      Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  currentPhase TaskPhase?       @relation(fields: [currentPhaseId], references: [id], onDelete: SetNull)
+  comments     TaskComment[]
+  labels       TaskLabel[]
+  attachments  TaskAttachment[]
+  subtasks     SubTask[]
+  history      TaskHistory[]
+
+  @@index([workspaceId])
   @@index([createdById])
   @@index([projectId])
+  @@index([currentPhaseId])
   @@index([status])
   @@index([priority])
   @@index([deadline])
   @@index([createdAt(sort: Desc)])
   @@map("tasks")
+}
+
+// Task-User junction table for multiple assignees
+model TaskAssignee {
+  id         String   @id @default(uuid())
+  taskId     String   @map("task_id")
+  userId     String   @map("user_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  // Relations
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([taskId])
+  @@index([userId])
+  @@map("task_assignees")
+}
+
+// SubTask model - Breakdown tasks into smaller actionable items
+model SubTask {
+  id           String        @id @default(uuid())
+  taskId       String        @map("task_id")
+  title        String        @db.VarChar(200)
+  description  String?       @db.Text
+  status       SubTaskStatus @default(PENDING)
+  order        Int           @default(0) // For ordering subtasks
+  assignedToId String?       @map("assigned_to_id") // Optional: can assign subtask to specific user
+  phaseId      String        @map("phase_id") // Required: subtask belongs to a phase
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  completedAt  DateTime?     @map("completed_at")
+
+  // Relations
+  task       Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  assignedTo User?     @relation("SubTaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  phase      TaskPhase @relation(fields: [phaseId], references: [id], onDelete: Restrict)
+
+  @@index([taskId])
+  @@index([assignedToId])
+  @@index([phaseId])
+  @@index([status])
+  @@index([order])
+  @@map("subtasks")
+}
+
+enum SubTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
 }
 
 enum TaskStatus {
@@ -179,8 +264,8 @@ model TaskComment {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relations
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task        Task                @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   attachments CommentAttachment[]
 
   @@index([taskId])
@@ -198,7 +283,7 @@ model Label {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   // Relations
-  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   tasks     TaskLabel[]
 
   @@unique([name, workspaceId], name: "unique_label_per_workspace")
@@ -224,20 +309,20 @@ model TaskLabel {
 
 // File attachment model
 model File {
-  id          String   @id @default(uuid())
-  filename    String   @db.VarChar(255)
-  originalName String  @db.VarChar(255) @map("original_name")
-  mimeType    String   @db.VarChar(100) @map("mime_type")
-  size        Int      // Size in bytes
-  path        String   @db.VarChar(500) // Storage path
-  workspaceId String   @map("workspace_id")
-  uploadedById String  @map("uploaded_by_id")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id           String   @id @default(uuid())
+  filename     String   @db.VarChar(255)
+  originalName String   @map("original_name") @db.VarChar(255)
+  mimeType     String   @map("mime_type") @db.VarChar(100)
+  size         Int // Size in bytes
+  path         String   @db.VarChar(500) // Storage path
+  workspaceId  String   @map("workspace_id")
+  uploadedById String   @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
 
   // Relations
-  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  uploadedBy  User              @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
-  attachments TaskAttachment[]
+  workspace          Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  uploadedBy         User                @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  attachments        TaskAttachment[]
   commentAttachments CommentAttachment[]
 
   // Form attachments
@@ -266,11 +351,11 @@ model TaskAttachment {
 
 // Refresh Token model for secure token rotation
 model RefreshToken {
-  id        String   @id @default(uuid())
-  userId    String   @map("user_id")
-  token     String   @unique @db.VarChar(500)
-  expiresAt DateTime @map("expires_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  token     String    @unique @db.VarChar(500)
+  expiresAt DateTime  @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
   revokedAt DateTime? @map("revoked_at")
 
   // Relations
@@ -291,7 +376,7 @@ model ChatMessage {
 
   // Relations
   workspace Workspace @relation("ChatMessages", fields: [workspaceId], references: [id], onDelete: Cascade)
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
   @@index([userId])
@@ -301,14 +386,14 @@ model ChatMessage {
 
 // Login Log model - Track user login attempts
 model LoginLog {
-  id          String   @id @default(uuid())
-  userId      String?  @map("user_id") // Nullable for failed logins where user doesn't exist
-  email       String   @db.VarChar(255) // Store email for historical reference
-  ipAddress   String?  @db.VarChar(45) @map("ip_address") // IPv4 or IPv6
-  userAgent   String?  @db.VarChar(500) @map("user_agent")
-  success     Boolean  @default(true)
-  failureReason String? @db.VarChar(255) @map("failure_reason")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid())
+  userId        String?  @map("user_id") // Nullable for failed logins where user doesn't exist
+  email         String   @db.VarChar(255) // Store email for historical reference
+  ipAddress     String?  @map("ip_address") @db.VarChar(45) // IPv4 or IPv6
+  userAgent     String?  @map("user_agent") @db.VarChar(500)
+  success       Boolean  @default(true)
+  failureReason String?  @map("failure_reason") @db.VarChar(255)
+  createdAt     DateTime @default(now()) @map("created_at")
 
   // Relations
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -322,42 +407,73 @@ model LoginLog {
 
 // Attendance model - Track user daily check-in with location
 model Attendance {
-  id           String   @id @default(uuid())
-  userId       String   @map("user_id")
-  workspaceId  String   @map("workspace_id")
-  checkedInAt  DateTime @default(now()) @map("checked_in_at")
-  latitude     Float?
-  longitude    Float?
-  accuracy     Float?
-  locationText String?  @db.VarChar(255) @map("location_text")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                 String           @id @default(uuid())
+  userId             String           @map("user_id")
+  workspaceId        String           @map("workspace_id")
+  checkedInAt        DateTime         @default(now()) @map("checked_in_at")
+  checkedOutAt       DateTime?        @map("checked_out_at")
+  workingHours       Float?           @map("working_hours")
+  status             AttendanceStatus @default(CHECKED_IN) @map("status")
+  isBreak            Boolean          @default(false) @map("is_break")
+  parentAttendanceId String?          @map("parent_attendance_id")
+  latitude           Float?
+  longitude          Float?
+  accuracy           Float?
+  locationText       String?          @map("location_text") @db.VarChar(255)
+  createdAt          DateTime         @default(now()) @map("created_at")
 
   // Relations
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace        Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parentAttendance Attendance?  @relation("AttendanceBreaks", fields: [parentAttendanceId], references: [id], onDelete: Cascade)
+  breakAttendances Attendance[] @relation("AttendanceBreaks")
 
   @@index([workspaceId, checkedInAt(sort: Desc)])
   @@index([userId, checkedInAt(sort: Desc)])
+  @@index([userId, status])
+  @@index([parentAttendanceId])
   @@map("attendance_records")
+}
+
+enum AttendanceStatus {
+  CHECKED_IN
+  CHECKED_OUT
+}
+
+model AttendancePolicy {
+  id                      String   @id @default(uuid())
+  workspaceId             String   @unique @map("workspace_id")
+  expectedCheckInTime     String?  @map("expected_check_in_time") @db.VarChar(10)
+  expectedCheckOutTime    String?  @map("expected_check_out_time") @db.VarChar(10)
+  lateArrivalThreshold    Int?     @map("late_arrival_threshold")
+  earlyDepartureThreshold Int?     @map("early_departure_threshold")
+  workingHoursPerDay      Float?   @map("working_hours_per_day")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("attendance_policies")
 }
 
 // Announcement model - Blog/announcements posted by CEO
 model Announcement {
-  id          String   @id @default(uuid())
-  title       String   @db.VarChar(200)
-  content     String   @db.Text
+  id          String                   @id @default(uuid())
+  title       String                   @db.VarChar(200)
+  content     String                   @db.Text
   // Optional attachments (images or other files)
   attachments AnnouncementAttachment[]
-  workspaceId String   @map("workspace_id")
-  createdById String   @map("created_by_id")
-  published   Boolean  @default(true)
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  workspaceId String                   @map("workspace_id")
+  createdById String                   @map("created_by_id")
+  published   Boolean                  @default(true)
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  updatedAt   DateTime                 @updatedAt @map("updated_at")
 
   // Relations
-  workspace   Workspace            @relation("Announcements", fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy   User                 @relation("AnnouncementCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  viewers     AnnouncementViewer[]
+  workspace Workspace            @relation("Announcements", fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User                 @relation("AnnouncementCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  viewers   AnnouncementViewer[]
 
   @@index([workspaceId])
   @@index([createdById])
@@ -386,12 +502,12 @@ model AnnouncementAttachment {
 
 // Announcement-User junction table - Selected viewers for each announcement
 model AnnouncementViewer {
-  id             String       @id @default(uuid())
-  announcementId String       @map("announcement_id")
-  userId         String       @map("user_id")
-  emailSent      Boolean      @default(false) @map("email_sent")
-  emailSentAt    DateTime?    @map("email_sent_at")
-  createdAt      DateTime     @default(now()) @map("created_at")
+  id             String    @id @default(uuid())
+  announcementId String    @map("announcement_id")
+  userId         String    @map("user_id")
+  emailSent      Boolean   @default(false) @map("email_sent")
+  emailSentAt    DateTime? @map("email_sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
 
   // Relations
   announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
@@ -421,28 +537,28 @@ model CommentAttachment {
 
 // Form/Report model
 model Form {
-  id            String   @id @default(uuid())
-  title         String   @db.VarChar(200)
-  description   String?  @db.Text
-  content       String?  @db.Text
-  questions     Json?
-  workspaceId   String   @map("workspace_id")
-  createdById   String   @map("created_by_id")
-  scheduleType  FormScheduleType @default(ONCE) @map("schedule_type")
-  scheduleDate  DateTime? @map("schedule_date") // For ONCE or specific date
-  scheduleDayOfWeek Int?  @map("schedule_day_of_week") // For weekly (0=Sunday)
-  scheduleDayOfMonth Int? @map("schedule_day_of_month") // For monthly (1-31)
-  scheduleTime  String?  @db.VarChar(10) @map("schedule_time") // e.g., '09:00'
-  isActive      Boolean  @default(true) @map("is_active")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id                 String           @id @default(uuid())
+  title              String           @db.VarChar(200)
+  description        String?          @db.Text
+  content            String?          @db.Text
+  questions          Json?
+  workspaceId        String           @map("workspace_id")
+  createdById        String           @map("created_by_id")
+  scheduleType       FormScheduleType @default(ONCE) @map("schedule_type")
+  scheduleDate       DateTime?        @map("schedule_date") // For ONCE or specific date
+  scheduleDayOfWeek  Int?             @map("schedule_day_of_week") // For weekly (0=Sunday)
+  scheduleDayOfMonth Int?             @map("schedule_day_of_month") // For monthly (1-31)
+  scheduleTime       String?          @map("schedule_time") @db.VarChar(10) // e.g., '09:00'
+  isActive           Boolean          @default(true) @map("is_active")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
 
   // Relations
-  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy     User      @relation("UserCreatedForms", fields: [createdById], references: [id], onDelete: Restrict)
-  recipients    FormRecipient[]
-  attachments   FormAttachment[]
-  responses     FormResponse[]
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User             @relation("UserCreatedForms", fields: [createdById], references: [id], onDelete: Restrict)
+  recipients  FormRecipient[]
+  attachments FormAttachment[]
+  responses   FormResponse[]
 
   @@index([workspaceId])
   @@index([createdById])
@@ -463,16 +579,16 @@ enum FormScheduleType {
 
 // Form-User junction table (recipients)
 model FormRecipient {
-  id        String   @id @default(uuid())
-  formId    String   @map("form_id")
-  userId    String   @map("user_id")
-  sent      Boolean  @default(false)
+  id        String    @id @default(uuid())
+  formId    String    @map("form_id")
+  userId    String    @map("user_id")
+  sent      Boolean   @default(false)
   sentAt    DateTime?
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime  @default(now()) @map("created_at")
 
   // Relations
-  form      Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  form      Form           @relation(fields: [formId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   responses FormResponse[]
 
   @@unique([formId, userId])
@@ -483,19 +599,19 @@ model FormRecipient {
 
 // Form response model
 model FormResponse {
-  id            String   @id @default(uuid())
-  formId        String   @map("form_id")
-  recipientId   String   @map("recipient_id")
-  responderId   String   @map("responder_id")
-  response      String?  @db.Text
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id          String   @id @default(uuid())
+  formId      String   @map("form_id")
+  recipientId String   @map("recipient_id")
+  responderId String   @map("responder_id")
+  response    String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   // Relations
-  form          Form         @relation(fields: [formId], references: [id], onDelete: Cascade)
-  recipient     FormRecipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
-  responder     User         @relation("UserFormResponses", fields: [responderId], references: [id], onDelete: Cascade)
-  attachments   FormAttachment[]
+  form        Form             @relation(fields: [formId], references: [id], onDelete: Cascade)
+  recipient   FormRecipient    @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  responder   User             @relation("UserFormResponses", fields: [responderId], references: [id], onDelete: Cascade)
+  attachments FormAttachment[]
 
   @@index([formId])
   @@index([recipientId])
@@ -505,21 +621,61 @@ model FormResponse {
 
 // Form attachment model (for both form and response attachments)
 model FormAttachment {
-  id          String   @id @default(uuid())
-  formId      String?  @map("form_id")
-  responseId  String?  @map("response_id")
-  fileId      String   @map("file_id")
-  uploadedById String  @map("uploaded_by_id")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id           String   @id @default(uuid())
+  formId       String?  @map("form_id")
+  responseId   String?  @map("response_id")
+  fileId       String   @map("file_id")
+  uploadedById String   @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
 
   // Relations
-  form        Form?         @relation(fields: [formId], references: [id], onDelete: Cascade)
-  response    FormResponse? @relation(fields: [responseId], references: [id], onDelete: Cascade)
-  file        File          @relation(fields: [fileId], references: [id], onDelete: Cascade)
-  uploadedBy  User          @relation("UserUploadedFormAttachments", fields: [uploadedById], references: [id], onDelete: SetNull)
+  form       Form?         @relation(fields: [formId], references: [id], onDelete: Cascade)
+  response   FormResponse? @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  file       File          @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  uploadedBy User          @relation("UserUploadedFormAttachments", fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([formId])
   @@index([responseId])
   @@index([fileId])
   @@map("form_attachments")
+}
+
+// Task History model - Track all changes and events for a task
+model TaskHistory {
+  id          String            @id @default(uuid())
+  taskId      String            @map("task_id")
+  userId      String            @map("user_id")
+  action      TaskHistoryAction
+  description String            @db.VarChar(500) // Human-readable description
+  metadata    Json? // Additional data (old/new values, subtask info, etc.)
+  createdAt   DateTime          @default(now()) @map("created_at")
+
+  // Relations
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt(sort: Desc)])
+  @@map("task_history")
+}
+
+enum TaskHistoryAction {
+  CREATED
+  STATUS_CHANGED
+  ASSIGNED
+  ASSIGNEE_ADDED
+  ASSIGNEE_REMOVED
+  PHASE_CHANGED
+  SUBTASK_CREATED
+  SUBTASK_UPDATED
+  SUBTASK_COMPLETED
+  SUBTASK_DELETED
+  SUBTASK_PHASE_CHANGED
+  COMMENT_ADDED
+  ATTACHMENT_ADDED
+  DEADLINE_CHANGED
+  DESCRIPTION_UPDATED
+  TITLE_UPDATED
 }

@@ -11,6 +11,34 @@ export interface UserHierarchy {
 }
 
 export class UserService {
+  // Transform Prisma role enum to frontend format
+  private transformRole(role: UserRole): "CEO" | "Manager" | "Employee" {
+    switch (role) {
+      case UserRole.CEO:
+        return "CEO";
+      case UserRole.MANAGER:
+        return "Manager";
+      case UserRole.EMPLOYEE:
+        return "Employee";
+      default:
+        return role as "CEO" | "Manager" | "Employee";
+    }
+  }
+
+  // Transform user object to match frontend expectations
+  private transformUser(user: any): any {
+    if (!user) return user;
+    return {
+      ...user,
+      role: this.transformRole(user.role),
+    };
+  }
+
+  // Transform array of users
+  private transformUsers(users: any[]): any[] {
+    return users.map((user) => this.transformUser(user));
+  }
+
   async getDirectSubordinates(
     userId: string,
     workspaceId: string
@@ -38,7 +66,7 @@ export class UserService {
       logger.info(
         `Retrieved ${subordinates.length} direct subordinates for user: ${userId} in workspace: ${workspaceId}`
       );
-      return subordinates;
+      return this.transformUsers(subordinates);
     } catch (error) {
       logger.error("Error getting direct subordinates:", error);
       throw error;
@@ -90,7 +118,7 @@ export class UserService {
       logger.info(
         `Retrieved ${allSubordinates.length} total subordinates for user: ${userId} in workspace: ${workspaceId}`
       );
-      return allSubordinates;
+      return this.transformUsers(allSubordinates);
     } catch (error) {
       logger.error("Error getting all subordinates:", error);
       throw error;
@@ -136,7 +164,7 @@ export class UserService {
       );
 
       const hierarchy: UserHierarchy = {
-        user,
+        user: this.transformUser(user),
         directSubordinates,
         allSubordinates,
       };
@@ -177,7 +205,7 @@ export class UserService {
         throw createError("User does not belong to this workspace", 403);
       }
 
-      return user;
+      return this.transformUser(user);
     } catch (error) {
       logger.error("Error getting user by ID:", error);
       throw error;
@@ -213,7 +241,11 @@ export class UserService {
       logger.info(
         `Retrieved ${users.length} users for workspace: ${workspaceId}`
       );
-      return users;
+      // Transform users and nested manager objects
+      return users.map((user) => ({
+        ...this.transformUser(user),
+        manager: user.manager ? this.transformUser(user.manager) : undefined,
+      }));
     } catch (error) {
       logger.error("Error getting all users:", error);
       throw error;
@@ -457,7 +489,16 @@ export class UserService {
       const hasTasks = await prisma.task.findFirst({
         where: {
           workspaceId,
-          OR: [{ assignedToId: userId }, { createdById: userId }],
+          OR: [
+            {
+              assignees: {
+                some: {
+                  userId: userId,
+                },
+              },
+            },
+            { createdById: userId },
+          ],
         },
       });
 

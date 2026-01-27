@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import {
   taskService,
-  CreateTaskData,
   UpdateTaskData,
   AddCommentData,
 } from "../services/task.service";
@@ -21,28 +20,66 @@ export class TaskController {
       }
 
       const user = req.user!;
-      const {
+      let {
         title,
         description,
-        assignedTo,
+        assignedToIds,
         deadline,
         priority,
         labels,
         projectId,
-      }: CreateTaskData = req.body;
+        currentPhaseId,
+      }: any = req.body;
+
+      // Handle FormData - parse assignedToIds if it's a JSON string
+      if (assignedToIds) {
+        if (typeof assignedToIds === "string") {
+          try {
+            assignedToIds = JSON.parse(assignedToIds);
+          } catch {
+            // If parsing fails, treat as single value array
+            assignedToIds = [assignedToIds];
+          }
+        } else if (!Array.isArray(assignedToIds)) {
+          // If it's not an array, convert to array
+          assignedToIds = [assignedToIds];
+        }
+      }
+
+      // Handle backward compatibility: if assignedTo is provided instead of assignedToIds
+      if (
+        (!assignedToIds || assignedToIds.length === 0) &&
+        (req.body as any).assignedTo
+      ) {
+        const assignedTo = (req.body as any).assignedTo;
+        if (typeof assignedTo === "string") {
+          assignedToIds = [assignedTo];
+        } else if (Array.isArray(assignedTo)) {
+          assignedToIds = assignedTo;
+        } else {
+          assignedToIds = [assignedTo];
+        }
+      }
 
       // Validate required fields
-      if (!title || !description || !assignedTo) {
+      if (
+        !title ||
+        !description ||
+        !assignedToIds ||
+        !Array.isArray(assignedToIds) ||
+        assignedToIds.length === 0
+      ) {
         res.status(400).json({
           success: false,
-          message: "Title, description, and assignedTo are required",
+          message:
+            "Title, description, and at least one assignee (assignedToIds) are required",
         });
         return;
       }
 
       // Log task assignment for debugging
       logger.info(
-        `Creating task: "${title}" assigned to: ${assignedTo} by: ${user.id} in workspace: ${user.workspaceId}`
+        `Creating task: "${title}" assigned to: ${assignedToIds.join(", ")} by: ${user.id} in workspace: ${user.workspaceId}`
       );
 
       // Handle file attachments if present (from multipart/form-data)
@@ -72,11 +109,12 @@ export class TaskController {
         {
           title,
           description,
-          assignedTo,
+          assignedToIds,
           deadline: deadline ? new Date(deadline) : undefined,
           priority: priority as TaskPriority | undefined,
           labels,
           projectId,
+          currentPhaseId,
           attachments,
         },
         user.id,
@@ -96,6 +134,7 @@ export class TaskController {
   getTasksAssignedToMe = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       if (!req.user) {
+        logger.error("[getTasksAssignedToMe] User not authenticated");
         res.status(401).json({
           success: false,
           message: "User not authenticated",
@@ -104,10 +143,63 @@ export class TaskController {
       }
 
       const user = req.user!;
+      logger.info(
+        `[getTasksAssignedToMe] Request from user: ${user.id} (${user.email}), role: ${user.role}, workspace: ${user.workspaceId}`
+      );
+
       const tasks = await taskService.getTasksAssignedToUser(
         user.id,
         user.workspaceId
       );
+
+      // Verify tasks without projects are included
+      const tasksWithProjects = tasks.filter(
+        (t) => t.projectId !== null && t.projectId !== undefined
+      ).length;
+      const tasksWithoutProjects = tasks.filter(
+        (t) => t.projectId === null || t.projectId === undefined
+      ).length;
+
+      logger.info(
+        `[getTasksAssignedToMe] Returning ${tasks.length} tasks for user ${user.id}`
+      );
+      logger.info(
+        `[getTasksAssignedToMe] Breakdown: ${tasksWithProjects} with projects, ${tasksWithoutProjects} without projects`
+      );
+
+      // Log sample tasks to verify structure - specifically check for tasks without projects
+      if (tasks.length > 0) {
+        const sample = tasks.slice(0, 5).map((t) => ({
+          id: t.id,
+          title: t.title.substring(0, 30),
+          projectId: t.projectId,
+          hasProjectRelation: !!t.project,
+          projectName: t.project?.name || "NO PROJECT",
+        }));
+        logger.info(
+          `[getTasksAssignedToMe] Sample tasks: ${JSON.stringify(sample, null, 2)}`
+        );
+
+        // Specifically log tasks without projects
+        const tasksWithoutProjectsList = tasks.filter(
+          (t) => t.projectId === null || t.projectId === undefined
+        );
+        if (tasksWithoutProjectsList.length > 0) {
+          logger.info(
+            `[getTasksAssignedToMe] Tasks WITHOUT projects (${tasksWithoutProjectsList.length}):`,
+            tasksWithoutProjectsList.slice(0, 3).map((t) => ({
+              id: t.id,
+              title: t.title,
+              projectId: t.projectId,
+              project: t.project,
+            }))
+          );
+        } else {
+          logger.info(
+            `[getTasksAssignedToMe] No tasks without projects found in returned results (${tasksWithoutProjects} expected)`
+          );
+        }
+      }
 
       res.status(200).json({
         success: true,
@@ -408,13 +500,11 @@ export class TaskController {
         user.workspaceId
       );
 
-      res
-        .status(201)
-        .json({
-          success: true,
-          message: "File uploaded",
-          data: { file: fileRecord },
-        });
+      res.status(201).json({
+        success: true,
+        message: "File uploaded",
+        data: { file: fileRecord },
+      });
     }
   );
 
@@ -512,6 +602,108 @@ export class TaskController {
           tasks,
           count: tasks.length,
         },
+      });
+    }
+  );
+
+  assignUsersToTask = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { taskId } = req.params;
+      const { userIds } = req.body;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          message: "User not authenticated",
+        });
+        return;
+      }
+
+      if (!userIds || !Array.isArray(userIds) || userIds.length === 0) {
+        res.status(400).json({
+          success: false,
+          message: "userIds array with at least one user ID is required",
+        });
+        return;
+      }
+
+      const user = req.user!;
+      const task = await taskService.assignUsersToTask(
+        taskId,
+        userIds,
+        user.id,
+        user.workspaceId
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Users assigned to task successfully",
+        data: { task },
+      });
+    }
+  );
+
+  removeUserFromTask = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { taskId, userId } = req.params;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          message: "User not authenticated",
+        });
+        return;
+      }
+
+      const user = req.user!;
+      const task = await taskService.removeUserFromTask(
+        taskId,
+        userId,
+        user.id,
+        user.workspaceId
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "User removed from task successfully",
+        data: { task },
+      });
+    }
+  );
+
+  updateTaskPhase = asyncHandler(
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      const { taskId } = req.params;
+      const { phaseId } = req.body;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          message: "User not authenticated",
+        });
+        return;
+      }
+
+      if (!phaseId) {
+        res.status(400).json({
+          success: false,
+          message: "phaseId is required",
+        });
+        return;
+      }
+
+      const user = req.user!;
+      const task = await taskService.updateTaskPhase(
+        taskId,
+        phaseId,
+        user.id,
+        user.workspaceId
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Task phase updated successfully",
+        data: { task },
       });
     }
   );

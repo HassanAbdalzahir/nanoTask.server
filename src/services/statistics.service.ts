@@ -60,7 +60,8 @@ export class StatisticsService {
     timeRange?: TimeRange
   ): Promise<DashboardStatistics> {
     try {
-      const startDate = timeRange?.startDate || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000); // Default: last 30 days
+      const startDate =
+        timeRange?.startDate || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000); // Default: last 30 days
       const endDate = timeRange?.endDate || new Date();
 
       // Base where clause for tasks
@@ -74,7 +75,11 @@ export class StatisticsService {
 
       // Filter tasks based on user role
       if (userRole === "Employee") {
-        taskWhere.assignedToId = userId;
+        taskWhere.assignees = {
+          some: {
+            userId: userId,
+          },
+        };
       } else if (userRole === "Manager") {
         // Manager sees tasks assigned to them and their subordinates
         const subordinates = await prisma.user.findMany({
@@ -85,8 +90,12 @@ export class StatisticsService {
           select: { id: true },
         });
         const subordinateIds = subordinates.map((s) => s.id);
-        taskWhere.assignedToId = {
-          in: [userId, ...subordinateIds],
+        taskWhere.assignees = {
+          some: {
+            userId: {
+              in: [userId, ...subordinateIds],
+            },
+          },
         };
       }
       // CEO sees all tasks in workspace (no filter)
@@ -95,17 +104,28 @@ export class StatisticsService {
       const tasks = await prisma.task.findMany({
         where: taskWhere,
         include: {
-          assignedTo: true,
+          assignees: {
+            include: {
+              user: true,
+            },
+          },
           createdBy: true,
         },
       });
 
-      const completedTasks = tasks.filter((t) => t.status === TaskStatus.COMPLETED);
+      const completedTasks = tasks.filter(
+        (t) => t.status === TaskStatus.COMPLETED
+      );
       const pendingTasks = tasks.filter((t) => t.status === TaskStatus.PENDING);
-      const inProgressTasks = tasks.filter((t) => t.status === TaskStatus.IN_PROGRESS);
+      const inProgressTasks = tasks.filter(
+        (t) => t.status === TaskStatus.IN_PROGRESS
+      );
       const now = new Date();
       const overdueTasks = tasks.filter(
-        (t) => t.deadline && new Date(t.deadline) < now && t.status !== TaskStatus.COMPLETED
+        (t) =>
+          t.deadline &&
+          new Date(t.deadline) < now &&
+          t.status !== TaskStatus.COMPLETED
       );
 
       // Calculate average completion time (for completed tasks)
@@ -142,14 +162,21 @@ export class StatisticsService {
       });
 
       // Get active users (users with tasks assigned in the time range)
-      const activeUserIds = new Set(tasks.map((t) => t.assignedToId));
+      const activeUserIds = new Set(
+        tasks.flatMap((t) => t.assignees.map((a) => a.userId))
+      );
       const activeUsers = users.filter((u) => activeUserIds.has(u.id)).length;
 
       // Get daily statistics
-      const dailyStatistics = this.calculateDailyStatistics(tasks, startDate, endDate);
+      const dailyStatistics = this.calculateDailyStatistics(
+        tasks,
+        startDate,
+        endDate
+      );
 
       const totalTasks = tasks.length;
-      const completionRate = totalTasks > 0 ? (completedTasks.length / totalTasks) * 100 : 0;
+      const completionRate =
+        totalTasks > 0 ? (completedTasks.length / totalTasks) * 100 : 0;
 
       return {
         totalUsers: users.length,
@@ -181,7 +208,10 @@ export class StatisticsService {
   ): Promise<UserStatistics> {
     try {
       // Check permissions
-      if (requestingUserRole === "Employee" && targetUserId !== requestingUserId) {
+      if (
+        requestingUserRole === "Employee" &&
+        targetUserId !== requestingUserId
+      ) {
         throw createError("You can only view your own statistics", 403);
       }
 
@@ -193,13 +223,20 @@ export class StatisticsService {
           throw createError("User not found", 404);
         }
         // Manager can see themselves and their subordinates
-        if (targetUserId !== requestingUserId && targetUser.managerId !== requestingUserId) {
-          throw createError("You can only view statistics for yourself and your subordinates", 403);
+        if (
+          targetUserId !== requestingUserId &&
+          targetUser.managerId !== requestingUserId
+        ) {
+          throw createError(
+            "You can only view statistics for yourself and your subordinates",
+            403
+          );
         }
       }
       // CEO can see anyone in the workspace
 
-      const startDate = timeRange?.startDate || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const startDate =
+        timeRange?.startDate || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       const endDate = timeRange?.endDate || new Date();
 
       const user = await prisma.user.findUnique({
@@ -207,13 +244,19 @@ export class StatisticsService {
         include: {
           assignedTasks: {
             where: {
-              createdAt: {
-                gte: startDate,
-                lte: endDate,
+              task: {
+                createdAt: {
+                  gte: startDate,
+                  lte: endDate,
+                },
               },
             },
             include: {
-              comments: true,
+              task: {
+                include: {
+                  comments: true,
+                },
+              },
             },
           },
           createdTasks: {
@@ -231,13 +274,22 @@ export class StatisticsService {
         throw createError("User not found", 404);
       }
 
-      const allTasks = user.assignedTasks;
-      const completedTasks = allTasks.filter((t) => t.status === TaskStatus.COMPLETED);
-      const pendingTasks = allTasks.filter((t) => t.status === TaskStatus.PENDING);
-      const inProgressTasks = allTasks.filter((t) => t.status === TaskStatus.IN_PROGRESS);
+      const allTasks = user.assignedTasks.map((ta) => ta.task);
+      const completedTasks = allTasks.filter(
+        (t) => t.status === TaskStatus.COMPLETED
+      );
+      const pendingTasks = allTasks.filter(
+        (t) => t.status === TaskStatus.PENDING
+      );
+      const inProgressTasks = allTasks.filter(
+        (t) => t.status === TaskStatus.IN_PROGRESS
+      );
       const now = new Date();
       const overdueTasks = allTasks.filter(
-        (t) => t.deadline && new Date(t.deadline) < now && t.status !== TaskStatus.COMPLETED
+        (t) =>
+          t.deadline &&
+          new Date(t.deadline) < now &&
+          t.status !== TaskStatus.COMPLETED
       );
 
       // Calculate completion time
@@ -253,10 +305,16 @@ export class StatisticsService {
           ? completionTimes.reduce((a, b) => a + b, 0) / completionTimes.length
           : 0;
 
-      const completionRate = allTasks.length > 0 ? (completedTasks.length / allTasks.length) * 100 : 0;
+      const completionRate =
+        allTasks.length > 0
+          ? (completedTasks.length / allTasks.length) * 100
+          : 0;
 
       // Count total comments
-      const totalComments = allTasks.reduce((sum, task) => sum + (task.comments?.length || 0), 0);
+      const totalComments = allTasks.reduce(
+        (sum, task) => sum + (task.comments?.length || 0),
+        0
+      );
 
       // Calculate active days (days with at least one task activity)
       const activityDates = new Set<string>();
@@ -318,7 +376,8 @@ export class StatisticsService {
     // Process tasks
     tasks.forEach((task) => {
       const createdDate = task.createdAt.toISOString().split("T")[0];
-      const updatedDate = task.updatedAt?.toISOString().split("T")[0] || createdDate;
+      const updatedDate =
+        task.updatedAt?.toISOString().split("T")[0] || createdDate;
 
       // Count created tasks
       if (dailyStatsMap.has(createdDate)) {
@@ -339,7 +398,11 @@ export class StatisticsService {
         }
 
         // Check overdue
-        if (task.deadline && new Date(task.deadline) < now && task.status !== TaskStatus.COMPLETED) {
+        if (
+          task.deadline &&
+          new Date(task.deadline) < now &&
+          task.status !== TaskStatus.COMPLETED
+        ) {
           stats.tasksOverdue++;
         }
 
@@ -350,12 +413,15 @@ export class StatisticsService {
     // Calculate average completion time per day
     const completedByDate = new Map<string, number[]>();
     tasks
-      .filter((t) => t.status === TaskStatus.COMPLETED && t.updatedAt && t.createdAt)
+      .filter(
+        (t) => t.status === TaskStatus.COMPLETED && t.updatedAt && t.createdAt
+      )
       .forEach((task) => {
         const completedDate = task.updatedAt.toISOString().split("T")[0];
         const created = new Date(task.createdAt);
         const completed = new Date(task.updatedAt);
-        const hours = (completed.getTime() - created.getTime()) / (1000 * 60 * 60);
+        const hours =
+          (completed.getTime() - created.getTime()) / (1000 * 60 * 60);
 
         if (!completedByDate.has(completedDate)) {
           completedByDate.set(completedDate, []);
@@ -372,9 +438,10 @@ export class StatisticsService {
       }
     });
 
-    return Array.from(dailyStatsMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+    return Array.from(dailyStatsMap.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
   }
 }
 
 export const statisticsService = new StatisticsService();
-

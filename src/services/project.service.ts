@@ -45,7 +45,7 @@ export class ProjectService {
       if (creator.role === UserRole.EMPLOYEE && !creator.canCreateProjects) {
         throw createError("You do not have permission to create projects", 403);
       }
-      
+
       if (creator.role === UserRole.MANAGER && !creator.canCreateProjects) {
         throw createError("You do not have permission to create projects", 403);
       }
@@ -68,11 +68,15 @@ export class ProjectService {
           },
           tasks: {
             include: {
-              assignedTo: {
-                select: {
-                  id: true,
-                  name: true,
-                  email: true,
+              assignees: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                    },
+                  },
                 },
               },
             },
@@ -91,10 +95,7 @@ export class ProjectService {
     }
   }
 
-  async getProjects(
-    userId: string,
-    workspaceId: string
-  ): Promise<any[]> {
+  async getProjects(userId: string, workspaceId: string): Promise<any[]> {
     try {
       const currentUser = await prisma.user.findUnique({
         where: { id: userId },
@@ -118,28 +119,45 @@ export class ProjectService {
         const { userService } = await import("./user.service");
         const subs = await userService.getAllSubordinates(userId, workspaceId);
         allowedUserIds = [userId, ...subs.map((s: any) => s.id)];
+        logger.info(
+          `[getProjects] User ${userId} (${currentUser.role}) - allowedUserIds: [${allowedUserIds.join(", ")}]`
+        );
+      } else {
+        logger.info(`[getProjects] CEO user ${userId} - seeing all projects`);
       }
 
-      const projects = await prisma.project.findMany({
-        where:
-          currentUser.role === UserRole.CEO
-            ? { workspaceId }
-            : {
-                workspaceId,
-                OR: [
-                  { createdById: userId },
-                  {
-                    tasks: {
-                      some: {
-                        OR: [
-                          { assignedToId: { in: allowedUserIds! } },
-                          { createdById: { in: allowedUserIds! } },
-                        ],
-                      },
+      const whereClause =
+        currentUser.role === UserRole.CEO
+          ? { workspaceId }
+          : {
+              workspaceId,
+              OR: [
+                { createdById: userId },
+                {
+                  tasks: {
+                    some: {
+                      OR: [
+                        {
+                          assignees: {
+                            some: {
+                              userId: { in: allowedUserIds! },
+                            },
+                          },
+                        },
+                        { createdById: { in: allowedUserIds! } },
+                      ],
                     },
                   },
-                ],
-              },
+                },
+              ],
+            };
+
+      logger.info(
+        `[getProjects] Querying projects for user ${userId} with where clause: ${JSON.stringify(whereClause)}`
+      );
+
+      const projects = await prisma.project.findMany({
+        where: whereClause,
         include: {
           createdBy: {
             select: {
@@ -166,7 +184,13 @@ export class ProjectService {
                   ? {}
                   : {
                       OR: [
-                        { assignedToId: { in: allowedUserIds! } },
+                        {
+                          assignees: {
+                            some: {
+                              userId: { in: allowedUserIds! },
+                            },
+                          },
+                        },
                         { createdById: { in: allowedUserIds! } },
                       ],
                     }),
@@ -185,8 +209,32 @@ export class ProjectService {
       }));
 
       logger.info(
-        `Retrieved ${projects.length} projects for workspace: ${workspaceId}`
+        `[getProjects] Retrieved ${projects.length} projects for user ${userId} (${currentUser.role}) in workspace: ${workspaceId}`
       );
+
+      if (projects.length === 0 && currentUser.role !== UserRole.CEO) {
+        // Check if there are any projects in the workspace at all
+        const totalProjectsInWorkspace = await prisma.project.count({
+          where: { workspaceId },
+        });
+        logger.info(
+          `[getProjects] No projects found for user ${userId}, but there are ${totalProjectsInWorkspace} total projects in workspace ${workspaceId}`
+        );
+
+        // Check if there are any tasks assigned to this user
+        const tasksAssignedToUser = await prisma.taskAssignee.count({
+          where: {
+            userId,
+            task: {
+              workspaceId,
+            },
+          },
+        });
+        logger.info(
+          `[getProjects] User ${userId} has ${tasksAssignedToUser} tasks assigned in workspace ${workspaceId}`
+        );
+      }
+
       return projectsWithCounts;
     } catch (error) {
       logger.error("Error getting projects:", error);
@@ -259,7 +307,13 @@ export class ProjectService {
       };
 
       // Apply filters
-      if (filters?.assignedToId) whereTask.assignedToId = filters.assignedToId;
+      if (filters?.assignedToId) {
+        whereTask.assignees = {
+          some: {
+            userId: filters.assignedToId,
+          },
+        };
+      }
       if (filters?.createdById) whereTask.createdById = filters.createdById;
       if (filters?.deadlineFrom || filters?.deadlineTo) {
         whereTask.deadline = {
@@ -270,19 +324,47 @@ export class ProjectService {
 
       if (currentUser.role !== UserRole.CEO) {
         whereTask.OR = [
-          { assignedToId: { in: allowedUserIds! } },
+          {
+            assignees: {
+              some: {
+                userId: { in: allowedUserIds! },
+              },
+            },
+          },
           { createdById: { in: allowedUserIds! } },
+          // Include tasks where allowed users are assigned to subtasks
+          {
+            subtasks: {
+              some: {
+                assignedToId: { in: allowedUserIds! },
+              },
+            },
+          },
         ];
       }
 
       const tasks = await prisma.task.findMany({
         where: whereTask,
         include: {
-          assignedTo: {
-            select: { id: true, name: true, email: true },
+          assignees: {
+            include: {
+              user: {
+                select: { id: true, name: true, email: true },
+              },
+            },
           },
           createdBy: {
             select: { id: true, name: true, email: true },
+          },
+          currentPhase: true,
+          subtasks: {
+            include: {
+              assignedTo: {
+                select: { id: true, name: true, email: true },
+              },
+              phase: true,
+            },
+            orderBy: [{ order: "asc" }, { createdAt: "asc" }],
           },
           labels: {
             include: { label: true },
@@ -347,7 +429,9 @@ export class ProjectService {
         where: { id: projectId },
         data: {
           ...(data.name && { name: data.name }),
-          ...(data.description !== undefined && { description: data.description }),
+          ...(data.description !== undefined && {
+            description: data.description,
+          }),
         },
         include: {
           createdBy: {
@@ -359,11 +443,15 @@ export class ProjectService {
           },
           tasks: {
             include: {
-              assignedTo: {
-                select: {
-                  id: true,
-                  name: true,
-                  email: true,
+              assignees: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                    },
+                  },
                 },
               },
             },
@@ -434,4 +522,3 @@ export class ProjectService {
 
 export const projectService = new ProjectService();
 export default projectService;
-

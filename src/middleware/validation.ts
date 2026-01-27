@@ -6,8 +6,30 @@ import logger from "../utils/logger";
 export const validate = (schema: z.ZodSchema) => {
   return (req: Request, res: Response, next: NextFunction): void => {
     try {
+      // Handle FormData - parse JSON strings for array fields
+      const body = { ...req.body };
+      if (req.headers["content-type"]?.includes("multipart/form-data")) {
+        // Parse assignedToIds if it's a JSON string
+        if (body.assignedToIds && typeof body.assignedToIds === "string") {
+          try {
+            body.assignedToIds = JSON.parse(body.assignedToIds);
+          } catch {
+            // If parsing fails, try as single value array
+            body.assignedToIds = [body.assignedToIds];
+          }
+        }
+        // Parse labels if it's a JSON string
+        if (body.labels && typeof body.labels === "string") {
+          try {
+            body.labels = JSON.parse(body.labels);
+          } catch {
+            body.labels = [body.labels];
+          }
+        }
+      }
+
       const parsed = schema.parse({
-        body: req.body,
+        body,
         query: req.query,
         params: req.params,
       });
@@ -54,13 +76,7 @@ export const schemas = {
     body: z.object({
       name: z.string().min(2).max(100).trim(),
       email: z.string().email().toLowerCase().trim(),
-      password: z
-        .string()
-        .min(8)
-        .regex(
-          /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/,
-          "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
-        ),
+      password: z.string().min(6, "Password must be at least 6 characters"),
       role: z.enum(["CEO", "Manager", "Employee"]),
       managerId: z.preprocess(
         (val) => {
@@ -95,7 +111,9 @@ export const schemas = {
   }),
 
   skipVerification: z.object({
-    email: z.string().email("Invalid email address"),
+    body: z.object({
+      email: z.string().email("Invalid email address").toLowerCase().trim(),
+    }),
   }),
 
   verifyEmail: z.object({
@@ -116,11 +134,12 @@ export const schemas = {
     body: z.object({
       title: z.string().min(1).max(200).trim(),
       description: z.string().min(1).max(2000).trim(),
-      assignedTo: z.string().trim().uuid(),
+      assignedToIds: z.array(z.string().trim().uuid()).min(1), // Changed from single assignedTo to array
       deadline: z.string().datetime().optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
       labels: z.array(z.string().uuid()).optional(),
       projectId: z.string().trim().uuid().optional(),
+      currentPhaseId: z.string().trim().uuid().optional(), // Added phase support
     }),
   }),
 
@@ -132,9 +151,10 @@ export const schemas = {
         .enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
         .optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
-      assignedTo: z.string().trim().uuid().optional(),
+      assignedToIds: z.array(z.string().trim().uuid()).min(1).optional(), // Changed from single assignedTo to array
       deadline: z.string().datetime().optional(),
       labels: z.array(z.string().uuid()).optional(),
+      currentPhaseId: z.string().trim().uuid().optional(), // Added phase support
     }),
     params: z.object({
       taskId: z.string().trim().uuid(),
@@ -155,13 +175,7 @@ export const schemas = {
     body: z.object({
       name: z.string().min(2).max(100).trim(),
       email: z.string().email().toLowerCase().trim(),
-      password: z
-        .string()
-        .min(8)
-        .regex(
-          /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/,
-          "Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character"
-        ),
+      password: z.string().min(6, "Password must be at least 6 characters"),
       role: z.enum(["CEO", "Manager", "Employee"]),
       canCreateProjects: z.boolean().optional(),
       canAssignTasks: z.boolean().optional(),
@@ -240,9 +254,74 @@ export const schemas = {
   // Attendance schemas
   attendanceCheckIn: z.object({
     body: z.object({
-      latitude: z.number().optional(),
-      longitude: z.number().optional(),
-      accuracy: z.number().optional(),
+      latitude: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
+      longitude: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
+      accuracy: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
+      locationText: z.string().max(255).trim().optional(),
+      isBreak: z.boolean().optional(),
+      parentAttendanceId: z.string().uuid().optional(),
+    }),
+  }),
+
+  attendanceCheckOut: z.object({
+    body: z.object({
+      latitude: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
+      longitude: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
+      accuracy: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().optional()),
       locationText: z.string().max(255).trim().optional(),
     }),
   }),
@@ -257,6 +336,80 @@ export const schemas = {
         .regex(/^\d+$/)
         .transform(Number)
         .pipe(z.number().int().positive().max(500))
+        .optional(),
+    }),
+  }),
+
+  attendanceStats: z.object({
+    query: z.object({
+      userId: z.string().uuid().optional(),
+      from: z.string().datetime().optional(),
+      to: z.string().datetime().optional(),
+      groupBy: z.enum(["day", "week", "month"]).optional(),
+    }),
+  }),
+
+  attendancePolicy: z.object({
+    body: z.object({
+      expectedCheckInTime: z
+        .string()
+        .regex(/^([0-1][0-9]|2[0-3]):[0-5][0-9]$/)
+        .optional(),
+      expectedCheckOutTime: z
+        .string()
+        .regex(/^([0-1][0-9]|2[0-3]):[0-5][0-9]$/)
+        .optional(),
+      lateArrivalThreshold: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().int().positive().optional()),
+      earlyDepartureThreshold: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().int().positive().optional()),
+      workingHoursPerDay: z.preprocess((val) => {
+        if (val === undefined || val === null || val === "") return undefined;
+        const num =
+          typeof val === "string"
+            ? Number(val)
+            : typeof val === "number"
+              ? val
+              : Number(val);
+        return typeof num === "number" && !isNaN(num) ? num : undefined;
+      }, z.number().positive().optional()),
+    }),
+  }),
+
+  activityLogList: z.object({
+    query: z.object({
+      userId: z.string().uuid().optional(),
+      from: z.string().datetime().optional(),
+      to: z.string().datetime().optional(),
+      type: z.string().optional(),
+      entityType: z.string().optional(),
+      limit: z
+        .string()
+        .regex(/^\d+$/)
+        .transform(Number)
+        .pipe(z.number().int().positive().max(500))
+        .optional(),
+      offset: z
+        .string()
+        .regex(/^\d+$/)
+        .transform(Number)
+        .pipe(z.number().int().nonnegative())
         .optional(),
     }),
   }),
