@@ -2,6 +2,20 @@ import { UserRole, Prisma } from "@prisma/client";
 import prisma from "../lib/prisma";
 import { createError } from "../middleware/errorHandler";
 
+// Helper function to convert Prisma JsonValue to Record<string, unknown> | null
+function jsonValueToRecord(
+  value: Prisma.JsonValue | null
+): Record<string, unknown> | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "object" && !Array.isArray(value) && value !== null) {
+    return value as Record<string, unknown>;
+  }
+  // If it's not an object, wrap it in an object
+  return { value };
+}
+
 export type ActivityLogType =
   | "TASK_CREATED"
   | "TASK_UPDATED"
@@ -110,7 +124,7 @@ export class ActivityLogService {
         entityType: "Task",
         entityId: history.taskId,
         entityName: history.task.title,
-        metadata: history.metadata,
+        metadata: jsonValueToRecord(history.metadata),
         createdAt: history.createdAt,
       });
     }
