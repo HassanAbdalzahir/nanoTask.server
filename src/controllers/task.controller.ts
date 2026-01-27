@@ -7,6 +7,7 @@ import {
 } from "../services/task.service";
 import { TaskStatus, TaskPriority } from "@prisma/client";
 import { asyncHandler } from "../middleware/errorHandler";
+import logger from "../utils/logger";
 
 export class TaskController {
   createTask = asyncHandler(
@@ -20,8 +21,15 @@ export class TaskController {
       }
 
       const user = req.user!;
-      const { title, description, assignedTo, deadline, priority, labels, projectId }: CreateTaskData =
-        req.body;
+      const {
+        title,
+        description,
+        assignedTo,
+        deadline,
+        priority,
+        labels,
+        projectId,
+      }: CreateTaskData = req.body;
 
       // Validate required fields
       if (!title || !description || !assignedTo) {
@@ -32,12 +40,26 @@ export class TaskController {
         return;
       }
 
+      // Log task assignment for debugging
+      logger.info(
+        `Creating task: "${title}" assigned to: ${assignedTo} by: ${user.id} in workspace: ${user.workspaceId}`
+      );
+
       // Handle file attachments if present (from multipart/form-data)
       const uploadedFiles = (req as any).files;
-      let attachments: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }> | undefined;
-      
+      let attachments:
+        | Array<{
+            buffer: Buffer;
+            originalName: string;
+            mimeType: string;
+            size: number;
+          }>
+        | undefined;
+
       if (uploadedFiles) {
-        const filesArray = Array.isArray(uploadedFiles) ? uploadedFiles : Object.values(uploadedFiles);
+        const filesArray = Array.isArray(uploadedFiles)
+          ? uploadedFiles
+          : Object.values(uploadedFiles);
         attachments = filesArray.map((file: any) => ({
           buffer: file.buffer,
           originalName: file.originalname,
@@ -205,7 +227,8 @@ export class TaskController {
       if (!status || !statusMap[status]) {
         res.status(400).json({
           success: false,
-          message: "Valid status is required (PENDING, IN_PROGRESS, COMPLETED, CANCELLED)",
+          message:
+            "Valid status is required (PENDING, IN_PROGRESS, COMPLETED, CANCELLED)",
         });
         return;
       }
@@ -253,11 +276,12 @@ export class TaskController {
           COMPLETED: TaskStatus.COMPLETED,
           CANCELLED: TaskStatus.CANCELLED,
         };
-        updateData.status = statusMap[updateData.status] || updateData.status as TaskStatus;
+        updateData.status =
+          statusMap[updateData.status] || (updateData.status as TaskStatus);
       }
 
       // Map priority string to enum if provided
-      if (updateData.priority && typeof updateData.priority === 'string') {
+      if (updateData.priority && typeof updateData.priority === "string") {
         const priorityMap: Record<string, TaskPriority> = {
           LOW: TaskPriority.LOW,
           MEDIUM: TaskPriority.MEDIUM,
@@ -268,7 +292,9 @@ export class TaskController {
           high: TaskPriority.HIGH,
           urgent: TaskPriority.URGENT,
         };
-        updateData.priority = priorityMap[updateData.priority] || updateData.priority as TaskPriority;
+        updateData.priority =
+          priorityMap[updateData.priority] ||
+          (updateData.priority as TaskPriority);
       }
 
       const user = req.user!;
@@ -312,10 +338,19 @@ export class TaskController {
 
       // Handle file attachments if present (from multipart/form-data)
       const uploadedFiles = (req as any).files;
-      let attachments: Array<{ buffer: Buffer; originalName: string; mimeType: string; size: number }> | undefined;
-      
+      let attachments:
+        | Array<{
+            buffer: Buffer;
+            originalName: string;
+            mimeType: string;
+            size: number;
+          }>
+        | undefined;
+
       if (uploadedFiles) {
-        const filesArray = Array.isArray(uploadedFiles) ? uploadedFiles : Object.values(uploadedFiles);
+        const filesArray = Array.isArray(uploadedFiles)
+          ? uploadedFiles
+          : Object.values(uploadedFiles);
         attachments = filesArray.map((file: any) => ({
           buffer: file.buffer,
           originalName: file.originalname,
@@ -346,7 +381,9 @@ export class TaskController {
     async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
       const { taskId } = req.params;
       if (!req.user) {
-        res.status(401).json({ success: false, message: "User not authenticated" });
+        res
+          .status(401)
+          .json({ success: false, message: "User not authenticated" });
         return;
       }
 
@@ -371,7 +408,13 @@ export class TaskController {
         user.workspaceId
       );
 
-      res.status(201).json({ success: true, message: "File uploaded", data: { file: fileRecord } });
+      res
+        .status(201)
+        .json({
+          success: true,
+          message: "File uploaded",
+          data: { file: fileRecord },
+        });
     }
   );
 
@@ -388,11 +431,7 @@ export class TaskController {
       }
 
       const user = req.user!;
-      await taskService.deleteTask(
-        taskId,
-        user.id,
-        user.workspaceId
-      );
+      await taskService.deleteTask(taskId, user.id, user.workspaceId);
 
       res.status(200).json({
         success: true,
@@ -428,7 +467,8 @@ export class TaskController {
       if (!status || !statusMap[status]) {
         res.status(400).json({
           success: false,
-          message: "Valid status is required (PENDING, IN_PROGRESS, COMPLETED, CANCELLED)",
+          message:
+            "Valid status is required (PENDING, IN_PROGRESS, COMPLETED, CANCELLED)",
         });
         return;
       }

@@ -6,11 +6,24 @@ import logger from "../utils/logger";
 export const validate = (schema: z.ZodSchema) => {
   return (req: Request, res: Response, next: NextFunction): void => {
     try {
-      schema.parse({
+      const parsed = schema.parse({
         body: req.body,
         query: req.query,
         params: req.params,
       });
+
+      // Update req.body, req.query, and req.params with parsed/transformed values
+      // This ensures the controller receives cleaned data (e.g., trimmed strings)
+      if (parsed.body) {
+        req.body = parsed.body;
+      }
+      if (parsed.query) {
+        req.query = parsed.query;
+      }
+      if (parsed.params) {
+        req.params = parsed.params;
+      }
+
       next();
     } catch (error) {
       if (error instanceof ZodError) {
@@ -103,11 +116,11 @@ export const schemas = {
     body: z.object({
       title: z.string().min(1).max(200).trim(),
       description: z.string().min(1).max(2000).trim(),
-      assignedTo: z.string().uuid(),
+      assignedTo: z.string().trim().uuid(),
       deadline: z.string().datetime().optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
       labels: z.array(z.string().uuid()).optional(),
-      projectId: z.string().uuid().optional(),
+      projectId: z.string().trim().uuid().optional(),
     }),
   }),
 
@@ -119,12 +132,12 @@ export const schemas = {
         .enum(["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
         .optional(),
       priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
-      assignedTo: z.string().uuid().optional(),
+      assignedTo: z.string().trim().uuid().optional(),
       deadline: z.string().datetime().optional(),
       labels: z.array(z.string().uuid()).optional(),
     }),
     params: z.object({
-      taskId: z.string().uuid(),
+      taskId: z.string().trim().uuid(),
     }),
   }),
 

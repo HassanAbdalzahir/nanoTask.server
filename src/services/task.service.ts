@@ -65,6 +65,12 @@ export class TaskService {
     workspaceId: string
   ): Promise<any> {
     try {
+      // Ensure assignedTo is trimmed to prevent whitespace issues
+      const assignedToId =
+        typeof data.assignedTo === "string"
+          ? data.assignedTo.trim()
+          : data.assignedTo;
+
       // Verify the creator exists and belongs to the workspace
       const creator = await prisma.user.findUnique({
         where: { id: createdBy },
@@ -89,7 +95,7 @@ export class TaskService {
 
       // Verify the assignee exists and belongs to the workspace
       const assignee = await prisma.user.findUnique({
-        where: { id: data.assignedTo },
+        where: { id: assignedToId },
       });
 
       if (!assignee) {
@@ -119,7 +125,7 @@ export class TaskService {
           data: {
             title: data.title,
             description: data.description,
-            assignedToId: data.assignedTo,
+            assignedToId: assignedToId,
             createdById: createdBy,
             workspaceId,
             projectId: data.projectId || null,
@@ -173,7 +179,7 @@ export class TaskService {
 
         // Send socket notification for task assignment
         if (this.io) {
-          notifyTaskAssigned(this.io, task, data.assignedTo);
+          notifyTaskAssigned(this.io, task, assignedToId);
         }
 
         // Send email notification to assigned user
@@ -246,7 +252,7 @@ export class TaskService {
         }
 
         logger.info(
-          `Task created: ${task.title} by ${createdBy} for ${data.assignedTo} in workspace: ${workspaceId}`
+          `Task created: ${task.title} by ${createdBy} for ${assignedToId} in workspace: ${workspaceId}`
         );
 
         // Fetch task with attachments
@@ -310,12 +316,12 @@ export class TaskService {
       // Managers can assign tasks to any user in their subtree (any descendant), or themselves
       if (creator.role === UserRole.MANAGER) {
         // Allow self-assignment
-        if (data.assignedTo === createdBy) {
+        if (assignedToId === createdBy) {
           // Self-assignment is allowed
         } else {
           // Check if the assignee is a descendant (in the manager's subtree)
           const isDescendant = await this.isUserManagerOf(
-            data.assignedTo,
+            assignedToId,
             createdBy,
             workspaceId
           );
@@ -331,7 +337,7 @@ export class TaskService {
 
             if (subordinates.length === 0) {
               // No subordinates, allow self-assignment only
-              if (data.assignedTo !== createdBy) {
+              if (assignedToId !== createdBy) {
                 throw createError(
                   "You have no subordinates. You can only assign tasks to yourself.",
                   403
@@ -349,7 +355,7 @@ export class TaskService {
 
       // Employees with canAssignTasks permission can only assign to themselves
       if (creator.role === UserRole.EMPLOYEE && creator.canAssignTasks) {
-        if (data.assignedTo !== createdBy) {
+        if (assignedToId !== createdBy) {
           throw createError("You can only assign tasks to yourself", 403);
         }
       }
@@ -358,7 +364,7 @@ export class TaskService {
         data: {
           title: data.title,
           description: data.description,
-          assignedToId: data.assignedTo,
+          assignedToId: assignedToId,
           createdById: createdBy,
           workspaceId,
           projectId: data.projectId || null,
@@ -423,7 +429,7 @@ export class TaskService {
 
       // Send socket notification for task assignment
       if (this.io) {
-        notifyTaskAssigned(this.io, task, data.assignedTo);
+        notifyTaskAssigned(this.io, task, assignedToId);
       }
 
       // Send email notification to assigned user
@@ -494,7 +500,7 @@ export class TaskService {
       }
 
       logger.info(
-        `Task created: ${task.title} by ${createdBy} for ${data.assignedTo} in workspace: ${workspaceId}`
+        `Task created: ${task.title} by ${createdBy} for ${assignedToId} in workspace: ${workspaceId}`
       );
 
       // Fetch task with attachments
@@ -1143,9 +1149,16 @@ export class TaskService {
       }
 
       // If reassigning, verify the new assignee exists and belongs to the workspace
-      if (data.assignedTo) {
+      // Ensure assignedTo is trimmed to prevent whitespace issues
+      const assignedToId = data.assignedTo
+        ? typeof data.assignedTo === "string"
+          ? data.assignedTo.trim()
+          : data.assignedTo
+        : undefined;
+
+      if (assignedToId) {
         const newAssignee = await prisma.user.findUnique({
-          where: { id: data.assignedTo },
+          where: { id: assignedToId },
         });
 
         if (!newAssignee) {
@@ -1163,7 +1176,7 @@ export class TaskService {
         if (currentUser.role === UserRole.MANAGER) {
           const isSubordinate = await prisma.user.findFirst({
             where: {
-              id: data.assignedTo,
+              id: assignedToId,
               managerId: userId,
               workspaceId,
             },
@@ -1185,8 +1198,8 @@ export class TaskService {
         ...(data.status && { status: data.status }),
         ...(data.priority && { priority: data.priority }),
         ...(data.deadline && { deadline: data.deadline }),
-        ...(data.assignedTo && {
-          assignedTo: { connect: { id: data.assignedTo } },
+        ...(assignedToId && {
+          assignedTo: { connect: { id: assignedToId } },
         }),
       };
 
