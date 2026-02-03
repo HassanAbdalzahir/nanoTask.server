@@ -105,66 +105,54 @@ export const sendForm = async (req: Request, res: Response) => {
       | import("socket.io").Server
       | undefined;
 
-    // Only send immediately if NOT a scheduled form (ONCE or one-time)
-    // Scheduled forms (DAILY, WEEKLY, MONTHLY) should only be sent by the scheduler
-    if (!isScheduledForm) {
-      logger.info(
-        `✅ Sending form ${id} immediately (not scheduled or scheduleType is undefined)`
-      );
-      await Promise.all(
-        createdRecipients.map(async (rec) => {
-          try {
-            // Mark as sent in DB
-            await prisma.formRecipient.update({
-              where: { id: rec.id },
-              data: { sent: true, sentAt: new Date() },
-            });
+    // Send immediately to all recipients
+    logger.info(
+      `✅ Sending form ${id} immediately to ${createdRecipients.length} recipients`
+    );
+    await Promise.all(
+      createdRecipients.map(async (rec) => {
+        try {
+          // Mark as sent in DB
+          await prisma.formRecipient.update({
+            where: { id: rec.id },
+            data: { sent: true, sentAt: new Date() },
+          });
 
-            const user = usersById[rec.userId];
-            if (!user) return;
+          const user = usersById[rec.userId];
+          if (!user) return;
 
-            // Socket notification (if connected)
-            if (io) {
-              try {
-                notifyFormReceived(io, form, user.id);
-              } catch (err) {
-                logger.error("Socket notifyFormReceived failed", err);
-              }
-            }
-
-            // Email notification (fire-and-forget)
+          // Socket notification (if connected)
+          if (io) {
             try {
-              const formUrl = `${env.APP_URL.replace(/\/$/, "")}/forms/${form.id}`;
-              emailService
-                .sendEmail({
-                  to: user.email,
-                  subject: `New form: ${form.title}`,
-                  html: `<p>${form.description || ""}</p><p><a href="${formUrl}">Open form</a></p>`,
-                })
-                .catch((err) =>
-                  logger.error(
-                    "Failed to send form email to " + user.email,
-                    err
-                  )
-                );
+              notifyFormReceived(io, form, user.id);
             } catch (err) {
-              logger.error(
-                "Error while queuing email send for form recipient",
-                err
-              );
+              logger.error("Socket notifyFormReceived failed", err);
             }
-          } catch (err) {
-            logger.error("Failed to update FormRecipient after send", err);
           }
-        })
-      );
-    } else {
-      // For scheduled forms, just create the recipient records but don't mark as sent
-      // The scheduler will handle sending at the scheduled time
-      logger.info(
-        `⏰ Form ${id} is scheduled (${mappedScheduleType}), skipping immediate send. Scheduler will handle sending at scheduled time.`
-      );
-    }
+
+          // Email notification (fire-and-forget)
+          try {
+            const formUrl = `${env.APP_URL.replace(/\/$/, "")}/forms/${form.id}`;
+            emailService
+              .sendEmail({
+                to: user.email,
+                subject: `New form: ${form.title}`,
+                html: `<p>${form.description || ""}</p><p><a href="${formUrl}">Open form</a></p>`,
+              })
+              .catch((err) =>
+                logger.error("Failed to send form email to " + user.email, err)
+              );
+          } catch (err) {
+            logger.error(
+              "Error while queuing email send for form recipient",
+              err
+            );
+          }
+        } catch (err) {
+          logger.error("Failed to update FormRecipient after send", err);
+        }
+      })
+    );
 
     // Update schedule fields if provided
     let updatedForm = form;
@@ -417,9 +405,12 @@ export const listFormsForUser = async (req: Request, res: Response) => {
       orderBy: { sentAt: "desc" },
     });
 
-    // Filter out forms that have been submitted (have responses)
+    // Filter out forms that have been submitted (have responses), except for scheduled forms
     const unsubmittedForms = recipientRows
-      .filter((r) => r.responses.length === 0) // Only include forms without responses
+      .filter((r) => {
+        const isScheduled = r.form.scheduleType !== "ONCE";
+        return r.responses.length === 0 || isScheduled; // Include scheduled forms even if submitted
+      })
       .map((r) => ({
         recipientId: r.id,
         sent: r.sent,
@@ -740,6 +731,7 @@ export const submitFormResponse = async (req: Request, res: Response) => {
       where: { formId_userId: { formId: id, userId: req.user.id } },
       include: {
         responses: true, // Check if already submitted
+        form: true, // Include form to check schedule type
       },
     });
 
@@ -754,7 +746,9 @@ export const submitFormResponse = async (req: Request, res: Response) => {
     }
 
     // Check if user already submitted this form
-    if (recipient.responses.length > 0) {
+    // For scheduled forms, allow multiple submissions
+    const isScheduledForm = recipient.form.scheduleType !== "ONCE";
+    if (recipient.responses.length > 0 && !isScheduledForm) {
       logger.warn(
         `submitFormResponse: User ${req.user.id} already submitted form ${id}`
       );
