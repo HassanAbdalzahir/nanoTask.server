@@ -35,8 +35,8 @@ FROM node:20-alpine AS production
 # Set working directory
 WORKDIR /app
 
-# Install only production dependencies, Prisma CLI, and wait utilities
-RUN apk add --no-cache openssl postgresql-client netcat-openbsd
+# Install production deps, Prisma CLI, curl (for healthcheck), and wait utilities
+RUN apk add --no-cache openssl postgresql-client curl netcat-openbsd
 
 # Ensure a sensible default port if not provided by deployment (helps healthchecks)
 ENV PORT=3100
@@ -71,9 +71,9 @@ RUN mkdir -p uploads && chmod 755 uploads
 # Expose port
 EXPOSE 3100
 
-# Health check
+# Health check - uses PORT env var to match the port the app listens on
 HEALTHCHECK --interval=30s --timeout=3s --start-period=120s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3100/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+  CMD sh -c 'curl -sf "http://localhost:${PORT:-3100}/health" || exit 1'
 
 # Use entrypoint script
 ENTRYPOINT ["./docker-entrypoint.sh"]
