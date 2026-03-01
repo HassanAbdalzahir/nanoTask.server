@@ -14,6 +14,9 @@ COPY prisma ./prisma/
 # Disable husky (git hooks) - not needed in Docker
 ENV HUSKY=0
 
+# Ensure devDependencies (TypeScript, Prisma, etc.) are installed for build
+ENV NPM_CONFIG_PRODUCTION=false
+
 # Install dependencies
 RUN npm ci
 

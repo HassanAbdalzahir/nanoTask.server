@@ -4,7 +4,7 @@
   "description": "NanoTask - Hierarchical Task Management System Backend",
   "main": "dist/server.js",
   "scripts": {
-    "build": "prisma generate && npx tsc",
+    "build": "prisma generate && tsc",
     "start": "node dist/server.js",
     "dev": "prisma generate && nodemon --exec ts-node -r tsconfig-paths/register src/server.ts",
     "test": "dotenv -e .env jest --runInBand --detectOpenHandles --forceExit",
